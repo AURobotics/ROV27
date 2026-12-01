@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "components"
 
 ApplicationWindow {
     id: window
@@ -88,6 +89,30 @@ ApplicationWindow {
                     
                 }
                 
+            }
+            CameraPanel {
+                anchors.fill: parent
+                // Replica of cameras, colors to differentiate them
+                Rectangle{
+                    color: "blue"
+                    anchors.fill: parent
+                }
+                Rectangle{
+                    color: "yellow"
+                    anchors.fill: parent
+                }
+                Rectangle{
+                    color: "black"
+                    anchors.fill: parent
+                }
+                Rectangle{
+                    color: "red"
+                    anchors.fill: parent
+                }
+                Rectangle{
+                    color: "cyan"
+                    anchors.fill: parent
+                }
             }
         }
 
