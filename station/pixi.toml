@@ -24,14 +24,25 @@ ninja = ">=1.13.2,<2"
 rosdep = ">=0.26.0,<0.27"
 compilers = ">=1.11.0,<2"
 
+# camera feed
+pygobject = "*" # provides `import gi`
+gst-python = "*" # Gst Python overrides (needed for `from gi.repository import Gst`)
+gstreamer = "*"
+gst-plugins-base = "*" # videoconvert
+gst-plugins-good = "*" # rtspsrc, rtph265depay
+gst-plugins-bad = "*" # h265parse
+gst-libav = "*" # avdec_h265
+opencv = "*"
+
 [tasks]
 vid_test = "python src/testing/video_stream_node.py"
 joy_echo = "ros2 topic echo /joy sensor_msgs/msg/Joy"
 joy_monitor = "python src/testing/joy_monitor.py"
 tel_test = "python src/testing/test_telemetry.py"
+build = "colcon build --symlink-install"
+clean = "rm -rf build/ install/ log/"
 
 [pypi-dependencies]
-station = { path = ".", editable = true }
 pyglet = ">=2.1.14, <3"
 
 [target.win-64.activation]
