@@ -21,31 +21,13 @@ ApplicationWindow {
                 color: '#0e1832'
                 ColumnLayout {
                     anchors.top: parent.top
-                    width: parent.width                   
-                    spacing: 0
-                    TabButton {
-                        Layout.fillWidth: true
-                        contentItem: Image {
-                            source: "../icons/house.svg"
-                            sourceSize.width: 26
-                            sourceSize.height: 26
-                            fillMode: Image.PreserveAspectFit
-                        
-                        }
-                        background: Rectangle {
-                            radius: 10
-                            border.color: '#000000'
-                            color:'#0e1832'
-                        }
-                        onClicked: {
-                            pages.currentIndex = 0
-                        }
-                    }
-
+                    width: parent.width 
+                    anchors.topMargin: 10                  
+                    spacing: 8
                     TabButton {
                     
                         contentItem: Image {
-                            source: "../icons/monitoring.svg"
+                            source: pages.currentIndex === 0 ? "../icons/monitoringopen.svg" : "../icons/monitoring.svg"
                             sourceSize.width: 26
                             sourceSize.height: 26
                             fillMode: Image.PreserveAspectFit
@@ -58,13 +40,29 @@ ApplicationWindow {
                         }
                         Layout.fillWidth: true
                         onClicked: {
+                            pages.currentIndex = 0
+                        }
+                    }
+                    TabButton {
+                        Layout.fillWidth: true
+                        contentItem: Image {
+                            source: pages.currentIndex === 1 ?  "../icons/houseopen.svg" : "../icons/house.svg"
+                            sourceSize.width: 26
+                            sourceSize.height: 26
+                            fillMode: Image.PreserveAspectFit
+                        }
+                        background: Rectangle {
+                            radius: 10
+                            border.color: '#000000'
+                            color:'#0e1832'
+                        }
+                        onClicked: {
                             pages.currentIndex = 1
                         }
                     }
-
                     TabButton {
                         contentItem: Image {
-                            source: "../icons/settings.svg"
+                            source: pages.currentIndex === 2 ? "../icons/settingsopen.svg" : "../icons/settings.svg"
                             sourceSize.width: 26
                             sourceSize.height: 26
                             fillMode: Image.PreserveAspectFit
