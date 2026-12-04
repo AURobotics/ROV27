@@ -1,9 +1,5 @@
-"""Underwater image compensation and adaptive-contrast filter."""
+"""Public API for the underwater CLAHE filter."""
 
-from .filter_uwb_clahe import (
-    UnderwaterClaheConfig,
-    UnderwaterClaheFilter,
-    filter_uwb_clahe,
-)
+from .python import UnderwaterClaheConfig, UnderwaterClaheFilter, filter_uwb_clahe
 
 __all__ = ["UnderwaterClaheConfig", "UnderwaterClaheFilter", "filter_uwb_clahe"]
