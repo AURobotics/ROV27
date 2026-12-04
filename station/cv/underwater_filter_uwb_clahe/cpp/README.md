@@ -1,0 +1,33 @@
+# C++ pipeline
+
+This folder contains the existing C++ implementation of the image pipeline:
+Red-Blue compensation, White Balance, Global Gray World, and PSO-CLAHE. The
+algorithm source files are kept under `algorithms/`; the runner saves each
+stage, a comparison image, and per-stage timing. The benchmark measures the
+same pipeline on the CPU.
+
+## Build on Windows with MSYS2 UCRT64 OpenCV
+
+From the repository root in PowerShell:
+
+```powershell
+$cpp = "station/cv/underwater_filter_uwb_clahe/cpp"
+cmake -S $cpp -B "$env:TEMP/uwb-cpp-build" -G "MinGW Makefiles" `
+  "-DCMAKE_CXX_COMPILER=C:/msys64/ucrt64/bin/g++.exe" `
+  "-DOpenCV_DIR=C:/msys64/ucrt64/lib/cmake/opencv5"
+cmake --build "$env:TEMP/uwb-cpp-build" --config Release
+$env:PATH = "C:\msys64\ucrt64\bin;$env:PATH"
+```
+
+## Run
+
+```powershell
+& "$env:TEMP/uwb-cpp-build/run_pipeline.exe" "D:/path/to/image.jpg" --no-display
+& "$env:TEMP/uwb-cpp-build/calculateing_time_cpp.exe" "D:/path/to/image.jpg"
+```
+
+The pipeline writes its stage images and comparison sheet under this folder's
+`results/<image-name>/red_blue_white_global_gray_pso_clahe_cpp/`. Pass an
+output directory before `--no-display` to choose another location. Omit
+`--no-display` to show the comparison window. The benchmark reports average,
+minimum, maximum, and throughput across 100 CPU runs.
