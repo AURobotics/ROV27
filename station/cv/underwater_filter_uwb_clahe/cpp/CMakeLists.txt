@@ -3,14 +3,9 @@ project(final_underwater_pipeline LANGUAGES CXX)
 
 find_package(OpenCV REQUIRED COMPONENTS core imgcodecs imgproc highgui)
 
-set(PIPELINE_ALGORITHMS
-    algorithms/red_blue_compensation.cpp
-    algorithms/white_balance.cpp
-    algorithms/global_gray_world.cpp
-)
-
-add_executable(run_pipeline run_pipeline.cpp ${PIPELINE_ALGORITHMS})
-add_executable(calculateing_time_cpp calculateing_time.cpp ${PIPELINE_ALGORITHMS})
+add_executable(run_pipeline run_pipeline.cpp)
+add_executable(calculateing_time_cpp run_pipeline.cpp)
+target_compile_definitions(calculateing_time_cpp PRIVATE UNDERWATER_BENCHMARK)
 
 foreach(target run_pipeline calculateing_time_cpp)
     target_compile_features(${target} PRIVATE cxx_std_17)

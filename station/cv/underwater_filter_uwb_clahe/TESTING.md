@@ -24,4 +24,4 @@ The FPS equivalent is the reciprocal of the median single-image processing time.
 
 ## C++ build and smoke test
 
-Built both CMake targets with CMake 4.4.3, GCC 16.2, and OpenCV 5.0.0 on Windows/MSYS2 UCRT64. Ran `run_pipeline.exe` and `calculateing_time_cpp.exe` on `2.jpg` (400x300). The pipeline successfully wrote all four stage images and the comparison sheet. The CPU benchmark completed 100 measured runs: average 63.994 ms/image, minimum 58.267 ms, maximum 207.221 ms (15.626 FPS equivalent). Smoke-test outputs were directed to a temporary directory outside the repository.
+Built both CMake targets with CMake 4.4.3, GCC 16.2, and OpenCV 5.0.0 on Windows/MSYS2 UCRT64. Ran `run_pipeline.exe` and `calculateing_time_cpp.exe` on `2.jpg` (400x300). The pipeline successfully wrote all four stage images and the comparison sheet. The consolidated single-file C++ source produced images pixel-identical to the previous split-source build. The CPU benchmark completed 100 measured runs: average 66.828 ms/image, minimum 59.835 ms, maximum 259.575 ms (14.964 FPS equivalent). Smoke-test outputs were directed to temporary directories outside the repository.

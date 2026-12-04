@@ -1,5 +1,6 @@
 // C++ port of the Red-Blue -> White Balance -> Global Gray -> PSO-CLAHE pipeline.
 #include <opencv2/opencv.hpp>
+#include <opencv2/core/ocl.hpp>
 
 #include <algorithm>
 #include <array>
@@ -7,7 +8,9 @@
 #include <cmath>
 #include <filesystem>
 #include <iostream>
+#include <iomanip>
 #include <limits>
+#include <numeric>
 #include <random>
 #include <string>
 #include <vector>
@@ -15,9 +18,96 @@
 namespace fs = std::filesystem;
 using Clock = std::chrono::steady_clock;
 
-cv::Mat redBlueCompensation(const cv::Mat& image);
-cv::Mat whiteBalance(const cv::Mat& image, float maxGain = 4.0f, float eps = 1e-6f);
-cv::Mat globalGrayWorld(const cv::Mat& image, float maxGain = 4.0f, float eps = 1e-6f);
+static cv::Mat toByteRoundEven(const cv::Mat& unit) {
+    cv::Mat bounded, output;
+    cv::max(unit, cv::Scalar::all(0.0), bounded);
+    cv::min(bounded, cv::Scalar::all(1.0), bounded);
+    bounded.convertTo(output, CV_8UC3, 255.0);
+    return output;
+}
+
+static cv::Mat toByteHalfUp(const cv::Mat& unit) {
+    cv::Mat bounded;
+    cv::max(unit, cv::Scalar::all(0.0), bounded);
+    cv::min(bounded, cv::Scalar::all(1.0), bounded);
+    cv::Mat output(bounded.size(), CV_8UC3);
+    for (int y = 0; y < bounded.rows; ++y) {
+        const cv::Vec3f* src = bounded.ptr<cv::Vec3f>(y);
+        cv::Vec3b* dst = output.ptr<cv::Vec3b>(y);
+        for (int x = 0; x < bounded.cols; ++x)
+            for (int c = 0; c < 3; ++c)
+                dst[x][c] = static_cast<unsigned char>(std::floor(src[x][c] * 255.0f + 0.5f));
+    }
+    return output;
+}
+
+cv::Mat redBlueCompensation(const cv::Mat& image) {
+    if (image.empty() || image.type() != CV_8UC3)
+        CV_Error(cv::Error::StsBadArg, "Red-Blue compensation expects a non-empty CV_8UC3 BGR image");
+
+    cv::Mat unit;
+    image.convertTo(unit, CV_32FC3, 1.0 / 255.0);
+    const cv::Scalar means = cv::mean(unit);
+    const float greenMean = static_cast<float>(means[1]);
+    cv::Mat output = unit.clone();
+    for (int y = 0; y < unit.rows; ++y) {
+        const cv::Vec3f* src = unit.ptr<cv::Vec3f>(y);
+        cv::Vec3f* dst = output.ptr<cv::Vec3f>(y);
+        for (int x = 0; x < unit.cols; ++x) {
+            const float blue = src[x][0], green = src[x][1], red = src[x][2];
+            dst[x][0] = blue + (greenMean - static_cast<float>(means[0])) * (1.0f - blue) * green;
+            dst[x][2] = red + (greenMean - static_cast<float>(means[2])) * (1.0f - red) * green;
+        }
+    }
+    cv::Mat bounded;
+    cv::max(output, cv::Scalar::all(0.0), bounded);
+    cv::min(bounded, cv::Scalar::all(1.0), bounded);
+    cv::Mat result;
+    bounded.convertTo(result, CV_8UC3, 255.0);
+    return result;
+}
+
+cv::Mat whiteBalance(const cv::Mat& image, float maxGain = 4.0f, float eps = 1e-6f) {
+    cv::Mat unit;
+    image.convertTo(unit, CV_32FC3, 1.0 / 255.0);
+    const cv::Scalar means = cv::mean(unit);
+    const double reference = (means[0] + means[1] + means[2]) / 3.0;
+    std::array<float, 3> gains{};
+    for (int c = 0; c < 3; ++c) {
+        gains[c] = static_cast<float>(reference / std::max(means[c], static_cast<double>(eps)));
+        if (maxGain > 0.0f) gains[c] = std::min(gains[c], maxGain);
+    }
+    cv::Mat output = unit.clone();
+    for (int y = 0; y < unit.rows; ++y) {
+        const cv::Vec3f* src = unit.ptr<cv::Vec3f>(y);
+        cv::Vec3f* dst = output.ptr<cv::Vec3f>(y);
+        for (int x = 0; x < unit.cols; ++x)
+            for (int c = 0; c < 3; ++c)
+                dst[x][c] = std::clamp(src[x][c] * gains[c], 0.0f, 1.0f);
+    }
+    return toByteRoundEven(output);
+}
+
+cv::Mat globalGrayWorld(const cv::Mat& image, float maxGain = 4.0f, float eps = 1e-6f) {
+    cv::Mat unit;
+    image.convertTo(unit, CV_32FC3, 1.0 / 255.0);
+    const cv::Scalar means = cv::mean(unit);
+    const double reference = (means[0] + means[1] + means[2]) / 3.0;
+    std::array<float, 3> gains{};
+    for (int c = 0; c < 3; ++c) {
+        gains[c] = static_cast<float>(reference / std::max(means[c], static_cast<double>(eps)));
+        if (maxGain > 0.0f) gains[c] = std::min(gains[c], maxGain);
+    }
+    cv::Mat output = unit.clone();
+    for (int y = 0; y < unit.rows; ++y) {
+        const cv::Vec3f* src = unit.ptr<cv::Vec3f>(y);
+        cv::Vec3f* dst = output.ptr<cv::Vec3f>(y);
+        for (int x = 0; x < unit.cols; ++x)
+            for (int c = 0; c < 3; ++c)
+                dst[x][c] = std::clamp(src[x][c] * gains[c], 0.0f, 1.0f);
+    }
+    return toByteHalfUp(output);
+}
 
 static cv::Mat applyClahe(const cv::Mat& channel, double clipLimit, int gridSize) {
     auto clahe = cv::createCLAHE(clipLimit, cv::Size(gridSize, gridSize));
@@ -159,6 +249,69 @@ static cv::Mat comparisonSheet(const std::vector<std::pair<std::string, cv::Mat>
     return sheet;
 }
 
+#ifdef UNDERWATER_BENCHMARK
+int main(int argc, char** argv) {
+    if (argc != 2) {
+        std::cerr << "Usage: calculateing_time_cpp <input-image>\n";
+        return 2;
+    }
+
+    const fs::path imagePath(argv[1]);
+    if (!fs::is_regular_file(imagePath)) {
+        std::cerr << "[ERROR] Input image not found: " << imagePath << '\n';
+        return 2;
+    }
+
+    cv::ocl::setUseOpenCL(false);
+    const cv::Mat image = cv::imread(imagePath.string(), cv::IMREAD_COLOR);
+    if (image.empty()) {
+        std::cerr << "[ERROR] Cannot read input image.\n";
+        return 2;
+    }
+
+    constexpr int measuredRuns = 100;
+    const std::ios::iostate oldCoutState = std::cout.rdstate();
+    std::cout.setstate(std::ios::failbit);
+    std::vector<double> durationsMs;
+    durationsMs.reserve(measuredRuns);
+    for (int i = 0; i < measuredRuns; ++i) {
+        const auto started = Clock::now();
+        const cv::Mat redBlue = redBlueCompensation(image);
+        const cv::Mat balanced = whiteBalance(redBlue);
+        const cv::Mat gray = globalGrayWorld(balanced);
+        const cv::Mat output = psoOptimizedClahe(gray);
+        const auto finished = Clock::now();
+        if (output.empty()) {
+            std::cout.clear(oldCoutState);
+            std::cerr << "[ERROR] Filter pipeline returned an empty image.\n";
+            return 1;
+        }
+        durationsMs.push_back(std::chrono::duration<double, std::milli>(finished - started).count());
+    }
+    std::cout.clear(oldCoutState);
+
+    const double totalMs = std::accumulate(durationsMs.begin(), durationsMs.end(), 0.0);
+    const double averageMs = totalMs / static_cast<double>(measuredRuns);
+    const double minimumMs = *std::min_element(durationsMs.begin(), durationsMs.end());
+    const double maximumMs = *std::max_element(durationsMs.begin(), durationsMs.end());
+    const double fps = averageMs > 0.0 ? 1000.0 / averageMs : 0.0;
+
+    std::cout << std::fixed << std::setprecision(3);
+    std::cout << "Underwater Image Enhancement CPU Benchmark (C++)\n";
+    std::cout << "=================================================\n";
+    std::cout << "Image:                 " << imagePath.filename().string() << '\n';
+    std::cout << "Resolution:            " << image.cols << " x " << image.rows << " pixels\n";
+    std::cout << "Pipeline:              Red-Blue -> UWB -> Global Gray -> PSO-CLAHE\n";
+    std::cout << "Device:                CPU (OpenCV OpenCL disabled)\n";
+    std::cout << "Warm-up runs:          0\n";
+    std::cout << "Measured runs:         " << measuredRuns << '\n';
+    std::cout << "Average time:          " << averageMs << " ms/image\n";
+    std::cout << "Minimum time:          " << minimumMs << " ms/image\n";
+    std::cout << "Maximum time:          " << maximumMs << " ms/image\n";
+    std::cout << "Throughput:            " << fps << " FPS\n";
+    return 0;
+}
+#else
 int main(int argc, char** argv) {
     if (argc < 2) {
         std::cerr << "Usage: run_pipeline <input-image> [output-directory] [--no-display]\n";
@@ -237,3 +390,4 @@ int main(int argc, char** argv) {
     }
     return 0;
 }
+#endif

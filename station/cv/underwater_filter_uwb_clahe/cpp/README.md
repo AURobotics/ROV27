@@ -1,10 +1,10 @@
 # C++ pipeline
 
-This folder contains the existing C++ implementation of the image pipeline:
-Red-Blue compensation, White Balance, Global Gray World, and PSO-CLAHE. The
-algorithm source files are kept under `algorithms/`; the runner saves each
-stage, a comparison image, and per-stage timing. The benchmark measures the
-same pipeline on the CPU.
+The single C++ source file `run_pipeline.cpp` contains the image pipeline:
+Red-Blue compensation, White Balance, Global Gray World, and PSO-CLAHE. It
+also contains the CPU benchmark entry point. CMake builds the pipeline runner
+and benchmark as separate executables from that same source. The runner saves
+each stage, a comparison image, and per-stage timing.
 
 ## Build on Windows with MSYS2 UCRT64 OpenCV
 
