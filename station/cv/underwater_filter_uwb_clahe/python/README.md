@@ -25,3 +25,13 @@ enhanced_bgr = filter_uwb_clahe(image_bgr)
 ```
 
 Dependencies: NumPy and OpenCV (`cv2`). The ROS station environment provides OpenCV through its CV bridge dependencies; standalone use needs both packages installed.
+
+## Processing time
+
+Measured on CPU with Python 3.13.14 and OpenCV 5.0.0 using the same 400x300 PNG input as the C++ run. Image loading was outside the timed section; OpenCL was disabled; 100 calls to `apply()` were timed with no warm-up run.
+
+- Average: **108.039 ms/image** (about **9.256 FPS**)
+- Median: **95.706 ms/image**
+- Range: **84.183–406.264 ms/image**
+
+See the feature-level [`TESTING.md`](../TESTING.md) for the Python/C++ output and speed comparison.

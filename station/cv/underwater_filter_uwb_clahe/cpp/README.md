@@ -31,3 +31,12 @@ The pipeline writes its stage images and comparison sheet under this folder's
 output directory before `--no-display` to choose another location. Omit
 `--no-display` to show the comparison window. The benchmark reports average,
 minimum, maximum, and throughput across 100 CPU runs.
+
+## Processing time
+
+Measured on CPU with GCC 16.2 and OpenCV 5.0.0 using the same 400x300 PNG input as the Python run. Image loading was outside the timed section; OpenCL was disabled; 100 pipeline calls were timed with no warm-up run.
+
+- Average: **69.996 ms/image** (about **14.287 FPS**)
+- Range: **56.693–239.309 ms/image**
+
+See the feature-level [`TESTING.md`](../TESTING.md) for the Python/C++ output and speed comparison.
