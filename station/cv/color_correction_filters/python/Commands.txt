@@ -1,0 +1,6 @@
+python code-path"data-path" 
+
+
+
+python "Final pipeline/python/run_pipeline.py" "data/samples/2.jpg" --no-display
+python "Final pipeline/python/calculateing_time.py" "data/samples/2.jpg"
