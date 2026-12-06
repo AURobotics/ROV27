@@ -1,0 +1,2 @@
+.\build\final-pipeline-cpp\run_pipeline.exe "data/samples/2.jpg" --no-display
+.\build\final-pipeline-cpp\calculateing_time_cpp.exe "data/samples/2.jpg"
