@@ -10,33 +10,36 @@ ApplicationWindow {
     height: 760
     minimumWidth: 900
     minimumHeight: 600
-    title: "Camera Workspace"
+    title: "ROV Station"
     color: '#0e1832'
 
     RowLayout {
         anchors.fill: parent
+        spacing: 0
         Rectangle {
-                Layout.preferredWidth:50
+                Layout.preferredWidth: 70
                 Layout.fillHeight: true
                 color: '#0e1832'
                 ColumnLayout {
                     anchors.top: parent.top
-                    width: parent.width 
-                    anchors.topMargin: 10                  
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.margins: 10
                     spacing: 8
                     TabButton {
                     
                         contentItem: Image {
-                            source: pages.currentIndex === 0 ? "../icons/monitoringopen.svg" : "../icons/monitoring.svg"
+                            source: pages.currentIndex === 0 ? "./icons/monitoringopen.svg" : "./icons/monitoring.svg"
                             sourceSize.width: 26
                             sourceSize.height: 26
                             fillMode: Image.PreserveAspectFit
                         
                         }
                         background: Rectangle {
-                            radius: 10
+                            radius: 4
                             color: '#0e1832'
-                            border.color: '#000000'
+                            border.width: 2
+                            border.color: '#334155'
                         }
                         Layout.fillWidth: true
                         onClicked: {
@@ -46,15 +49,16 @@ ApplicationWindow {
                     TabButton {
                         Layout.fillWidth: true
                         contentItem: Image {
-                            source: pages.currentIndex === 1 ?  "../icons/houseopen.svg" : "../icons/house.svg"
+                            source: pages.currentIndex === 1 ?  "./icons/houseopen.svg" : "./icons/house.svg"
                             sourceSize.width: 26
                             sourceSize.height: 26
                             fillMode: Image.PreserveAspectFit
                         }
                         background: Rectangle {
-                            radius: 10
-                            border.color: '#000000'
+                            radius: 4
                             color:'#0e1832'
+                            border.width: 2
+                            border.color: '#334155'
                         }
                         onClicked: {
                             pages.currentIndex = 1
@@ -62,15 +66,16 @@ ApplicationWindow {
                     }
                     TabButton {
                         contentItem: Image {
-                            source: pages.currentIndex === 2 ? "../icons/settingsopen.svg" : "../icons/settings.svg"
+                            source: pages.currentIndex === 2 ? "./icons/settingsopen.svg" : "./icons/settings.svg"
                             sourceSize.width: 26
                             sourceSize.height: 26
                             fillMode: Image.PreserveAspectFit
                         }
                         background: Rectangle {
-                            radius: 10
+                            radius: 4
                             color:  '#0e1832'
-                            border.color: '#000000'
+                            border.width: 2
+                            border.color: '#334155'
                         }
                         Layout.fillWidth: true
                         onClicked: {
@@ -79,7 +84,13 @@ ApplicationWindow {
                     }
                 }
             }
-    
+
+        Rectangle {
+            Layout.fillHeight: true
+            width: 1
+            color: "#1F2937"
+        }
+
         StackLayout {
                 id: pages
                 Layout.fillWidth: true
@@ -161,7 +172,7 @@ ApplicationWindow {
                 spacing: 24
 
                 Label {
-                    text: "© 2026 Camera Workspace"
+                    text: "2027 ROV Station"
                     color: "#94A3B8"
                     font.pixelSize: 12
                     font.bold: true
