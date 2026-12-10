@@ -1,6 +1,9 @@
+import threading
 import gi
 import numpy as np
 import rclpy
+from rclpy.callback_groups import ReentrantCallbackGroup
+from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from sensor_msgs.msg import Image
 from std_msgs.msg import Header
@@ -19,46 +22,45 @@ class RtcpGst(Node):
             "rtsp://admin:au-robotics1@192.168.1.2:554/Streaming/Channels/101",
         )
         self.declare_parameter("codec", "h265")  # "h265" or "h264"
+        # "auto" | "nvv4l2" (Jetson/NVIDIA) | "vaapi" (Intel/AMD VA-API) | "cpu"
+        self.declare_parameter("decoder_mode", "auto")
         self.declare_parameter("latency", 50)
+        
         self.declare_parameter("do_rtcp", True)
-        self.declare_parameter("rtp_protocol", "tcp")  # "udp", "udp-mcast", or "tcp"
-        self.declare_parameter("multicast_iface", "")  # e.g., "wlp0s20f3" (empty = default), use the ip -br link show to know
+        self.declare_parameter("rtp_protocol", "udp")  # "udp" or "tcp"
         self.declare_parameter("ntp_sync", False)
         self.declare_parameter("topic_name", "/camera/image_raw")
         self.declare_parameter("frame_id", "camera_optical_frame")
-        self.declare_parameter("poll_period", 0.01)
+        self.declare_parameter("pull_timeout_ms", 0.01)
 
         rtsp_url = self.get_parameter("rtsp_url").get_parameter_value().string_value.strip()
         codec = self.get_parameter("codec").get_parameter_value().string_value.lower()
+        decoder_mode = self.get_parameter("decoder_mode").get_parameter_value().string_value.lower()
         latency = self.get_parameter("latency").get_parameter_value().integer_value
         do_rtcp = self.get_parameter("do_rtcp").get_parameter_value().bool_value
-        rtp_protocol = self.get_parameter("rtp_protocol").get_parameter_value().string_value.strip()
-        multicast_iface = self.get_parameter("multicast_iface").get_parameter_value().string_value.strip()
+        rtp_protocol = self.get_parameter("rtp_protocol").get_parameter_value().string_value
         ntp_sync = self.get_parameter("ntp_sync").get_parameter_value().bool_value
         self.topic_name = self.get_parameter("topic_name").get_parameter_value().string_value
         self.frame_id = self.get_parameter("frame_id").get_parameter_value().string_value
-        poll_period = self.get_parameter("poll_period").get_parameter_value().double_value
-
-        if codec == "h264":
-            pay_parse_dec = "rtph264depay ! h264parse ! avdec_h264"
-        else:
-            pay_parse_dec = "rtph265depay ! h265parse ! avdec_h265"
-
-        mcast_iface_prop = f' multicast-iface="{multicast_iface}"' if multicast_iface else ""
-
-        self.publisher_ = self.create_publisher(Image, self.topic_name, 10)
-
-        Gst.init(None)
-        pipeline_str = (
-            f"rtspsrc name=src location={rtsp_url} latency={latency} "
-            f"do-rtcp={str(do_rtcp).lower()} protocols={rtp_protocol}{mcast_iface_prop} "
-            f"ntp-sync={str(ntp_sync).lower()} ! "
-            f"{pay_parse_dec} ! "
-            "videoconvert ! video/x-raw,format=BGR ! "
-            "appsink name=sink emit-signals=false max-buffers=1 drop=true sync=true"
+        self.pull_timeout_ns = (
+            self.get_parameter("pull_timeout_ms").get_parameter_value().integer_value * 1_000_000
         )
 
-        self.get_logger().info(f"Starting DS-2CD1321G0-I RTCP/RTSP pipeline: {pipeline_str}")
+        self._cb_group = ReentrantCallbackGroup()
+        self.publisher_ = self.create_publisher(Image, self.topic_name, 10, callback_group=self._cb_group)
+
+        Gst.init(None)
+        decode_chain = self._build_decode_chain(codec, decoder_mode)
+
+        pipeline_str = (
+            f"rtspsrc name=src location={rtsp_url} latency={latency} "
+            f"do-rtcp={str(do_rtcp).lower()} protocols={rtp_protocol} "
+            f"ntp-sync={str(ntp_sync).lower()} ! "
+            f"{decode_chain} ! "
+            "appsink name=sink emit-signals=false max-buffers=1 drop=true sync=false"
+        )
+
+        self.get_logger().info(f"Starting DS-2CD1321G0-I GStreamer pipeline: {pipeline_str}")
         self.pipeline = Gst.parse_launch(pipeline_str)
 
         src_element = self.pipeline.get_by_name("src")
@@ -68,63 +70,94 @@ class RtcpGst(Node):
         sink_element = self.pipeline.get_by_name("sink")
         if sink_element is None:
             raise RuntimeError("Failed to get 'sink' element from GStreamer pipeline")
-
         self.appsink = sink_element
+
         ret = self.pipeline.set_state(Gst.State.PLAYING)
         if ret == Gst.StateChangeReturn.FAILURE:
             raise RuntimeError("Failed to set RTCP/RTSP GStreamer pipeline to PLAYING")
 
-        self.timer = self.create_timer(poll_period, self.timer_callback)
+        self._stop_event = threading.Event()
+        self._worker_thread = threading.Thread(target=self._capture_loop, name="gst_capture_thread", daemon=True)
+        self._worker_thread.start()
 
     def _on_src_pad_added(self, src_element: Gst.Element, pad: Gst.Pad) -> None:
         pad_name = pad.get_name()
         if "rtcp" in pad_name:
             self.get_logger().debug(f"RTCP pad active on rtspsrc: {pad_name}")
 
-    def timer_callback(self) -> None:
-        sample = self.appsink.try_pull_sample(10_000_000)
-        if sample is None:
-            return
+    def _build_decode_chain(self, codec: str, mode: str) -> str:
+        is_h264 = codec == "h264"
+        depay = "rtph264depay ! h264parse" if is_h264 else "rtph265depay ! h265parse"
 
-        caps = sample.get_caps()
-        structure = caps.get_structure(0)
-        width = structure.get_value("width")
-        height = structure.get_value("height")
+        if mode == "auto":
+            if Gst.ElementFactory.find("nvh264dec" if is_h264 else "nvh265dec") is not None:
+                mode = "nvcodec"
+            elif Gst.ElementFactory.find("msdkh264dec" if is_h264 else "msdkh265dec") is not None:
+                mode = "msdk"
+            else:
+                mode = "cpu"
 
-        buf = sample.get_buffer()
-        success, map_info = buf.map(Gst.MapFlags.READ)
-        if not success:
-            self.get_logger().warning("Failed to map GStreamer buffer")
-            return
+        self.get_logger().info(f"Selected decoder_mode='{mode}' for codec='{codec}'")
 
-        try:
-            expected_bytes = width * height * 3
-            if len(map_info.data) < expected_bytes:
-                self.get_logger().warning(
-                    f"Incomplete frame buffer: got {len(map_info.data)} bytes, expected {expected_bytes}"
+        if mode == "nvcodec":
+            dec = "nvh264dec" if is_h264 else "nvh265dec"
+            return f"{depay} ! {dec} ! videoconvert ! video/x-raw,format=BGR"
+
+        if mode == "msdk":
+            dec = "msdkh264dec" if is_h264 else "msdkh265dec"
+            return f"{depay} ! {dec} ! videoconvert ! video/x-raw,format=BGR"
+
+        dec = "avdec_h264" if is_h264 else "avdec_h265"
+        return f"{depay} ! {dec} ! videoconvert ! video/x-raw,format=BGR"
+    
+    def _capture_loop(self) -> None:
+        while not self._stop_event.is_set() and rclpy.ok():
+            sample = self.appsink.try_pull_sample(self.pull_timeout_ns)
+            if sample is None:
+                continue
+
+            caps = sample.get_caps()
+            structure = caps.get_structure(0)
+            width = structure.get_value("width")
+            height = structure.get_value("height")
+
+            buf = sample.get_buffer()
+            success, map_info = buf.map(Gst.MapFlags.READ)
+            if not success:
+                self.get_logger().warning("Failed to map GStreamer buffer")
+                continue
+
+            try:
+                expected_bytes = width * height * 3
+                if len(map_info.data) < expected_bytes:
+                    self.get_logger().warning(
+                        f"Incomplete frame buffer: got {len(map_info.data)} bytes, expected {expected_bytes}"
+                    )
+                    continue
+
+                frame = np.frombuffer(map_info.data, dtype=np.uint8, count=expected_bytes).reshape(
+                    (height, width, 3)
                 )
-                return
 
-            frame = np.frombuffer(map_info.data, dtype=np.uint8, count=expected_bytes).reshape(
-                (height, width, 3)
-            )
+                msg = Image()
+                msg.header = Header()
+                msg.header.stamp = self.get_clock().now().to_msg()
+                msg.header.frame_id = self.frame_id
+                msg.height = height
+                msg.width = width
+                msg.encoding = "bgr8"
+                msg.is_bigendian = False
+                msg.step = width * 3
+                msg.data = frame.tobytes()
 
-            msg = Image()
-            msg.header = Header()
-            msg.header.stamp = self.get_clock().now().to_msg()
-            msg.header.frame_id = self.frame_id
-            msg.height = height
-            msg.width = width
-            msg.encoding = "bgr8"
-            msg.is_bigendian = False
-            msg.step = width * 3
-            msg.data = frame.tobytes()
-
-            self.publisher_.publish(msg)
-        finally:
-            buf.unmap(map_info)
+                self.publisher_.publish(msg)
+            finally:
+                buf.unmap(map_info)
 
     def destroy_node(self) -> None:
+        self._stop_event.set()
+        if hasattr(self, "_worker_thread") and self._worker_thread.is_alive():
+            self._worker_thread.join(timeout=2.0)
         if hasattr(self, "pipeline") and self.pipeline is not None:
             self.pipeline.set_state(Gst.State.NULL)
         super().destroy_node()
@@ -133,11 +166,14 @@ class RtcpGst(Node):
 def main(args=None) -> None:
     rclpy.init(args=args)
     node = RtcpGst()
+    executor = MultiThreadedExecutor()
+    executor.add_node(node)
     try:
-        rclpy.spin(node)
+        executor.spin()
     except KeyboardInterrupt:
         pass
     finally:
+        executor.shutdown()
         node.destroy_node()
         rclpy.shutdown()
 
