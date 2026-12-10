@@ -19,9 +19,10 @@ class RtcpGst(Node):
             "rtsp://admin:au-robotics1@192.168.1.2:554/Streaming/Channels/101",
         )
         self.declare_parameter("codec", "h265")  # "h265" or "h264"
-        self.declare_parameter("latency", 0)
+        self.declare_parameter("latency", 50)
         self.declare_parameter("do_rtcp", True)
-        self.declare_parameter("rtp_protocol", "udp")  # "udp" or "tcp"
+        self.declare_parameter("rtp_protocol", "tcp")  # "udp", "udp-mcast", or "tcp"
+        self.declare_parameter("multicast_iface", "")  # e.g., "wlp0s20f3" (empty = default), use the ip -br link show to know
         self.declare_parameter("ntp_sync", False)
         self.declare_parameter("topic_name", "/camera/image_raw")
         self.declare_parameter("frame_id", "camera_optical_frame")
@@ -31,7 +32,8 @@ class RtcpGst(Node):
         codec = self.get_parameter("codec").get_parameter_value().string_value.lower()
         latency = self.get_parameter("latency").get_parameter_value().integer_value
         do_rtcp = self.get_parameter("do_rtcp").get_parameter_value().bool_value
-        rtp_protocol = self.get_parameter("rtp_protocol").get_parameter_value().string_value
+        rtp_protocol = self.get_parameter("rtp_protocol").get_parameter_value().string_value.strip()
+        multicast_iface = self.get_parameter("multicast_iface").get_parameter_value().string_value.strip()
         ntp_sync = self.get_parameter("ntp_sync").get_parameter_value().bool_value
         self.topic_name = self.get_parameter("topic_name").get_parameter_value().string_value
         self.frame_id = self.get_parameter("frame_id").get_parameter_value().string_value
@@ -42,16 +44,18 @@ class RtcpGst(Node):
         else:
             pay_parse_dec = "rtph265depay ! h265parse ! avdec_h265"
 
+        mcast_iface_prop = f' multicast-iface="{multicast_iface}"' if multicast_iface else ""
+
         self.publisher_ = self.create_publisher(Image, self.topic_name, 10)
 
         Gst.init(None)
         pipeline_str = (
             f"rtspsrc name=src location={rtsp_url} latency={latency} "
-            f"do-rtcp={str(do_rtcp).lower()} protocols={rtp_protocol} "
+            f"do-rtcp={str(do_rtcp).lower()} protocols={rtp_protocol}{mcast_iface_prop} "
             f"ntp-sync={str(ntp_sync).lower()} ! "
             f"{pay_parse_dec} ! "
             "videoconvert ! video/x-raw,format=BGR ! "
-            "appsink name=sink emit-signals=true max-buffers=1 drop=true sync=true"
+            "appsink name=sink emit-signals=false max-buffers=1 drop=true sync=true"
         )
 
         self.get_logger().info(f"Starting DS-2CD1321G0-I RTCP/RTSP pipeline: {pipeline_str}")
