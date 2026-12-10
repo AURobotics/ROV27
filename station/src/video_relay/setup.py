@@ -24,7 +24,7 @@ setup(
     },
     entry_points={
         'console_scripts': [
-            'ip_to_topic = video_relay.ip_to_topic:main',
+            'rtsp_gst = video_relay.rtsp_gst:main',
             'subscriber_test = video_relay.subscriber_test:main',
         ],
     },
