@@ -1,6 +1,7 @@
+import array
 import threading
+import time
 import gi
-import numpy as np
 import rclpy
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
@@ -24,14 +25,14 @@ class RtcpGst(Node):
         self.declare_parameter("codec", "h265")  # "h265" or "h264"
         # "auto" | "nvv4l2" (Jetson/NVIDIA) | "vaapi" (Intel/AMD VA-API) | "cpu"
         self.declare_parameter("decoder_mode", "auto")
-        self.declare_parameter("latency", 50)
+        self.declare_parameter("latency", 100)
         
         self.declare_parameter("do_rtcp", True)
-        self.declare_parameter("rtp_protocol", "udp")  # "udp" or "tcp"
+        self.declare_parameter("rtp_protocol", "tcp")  # "udp" or "tcp"
         self.declare_parameter("ntp_sync", False)
         self.declare_parameter("topic_name", "/camera/image_raw")
         self.declare_parameter("frame_id", "camera_optical_frame")
-        self.declare_parameter("pull_timeout_ms", 0.01)
+        self.declare_parameter("pull_timeout_ms", 100)
 
         rtsp_url = self.get_parameter("rtsp_url").get_parameter_value().string_value.strip()
         codec = self.get_parameter("codec").get_parameter_value().string_value.lower()
@@ -47,7 +48,7 @@ class RtcpGst(Node):
         )
 
         self._cb_group = ReentrantCallbackGroup()
-        self.publisher_ = self.create_publisher(Image, self.topic_name, 10, callback_group=self._cb_group)
+        self.publisher_ = self.create_publisher(Image, self.topic_name, 1, callback_group=self._cb_group)
 
         Gst.init(None)
         decode_chain = self._build_decode_chain(codec, decoder_mode)
@@ -57,7 +58,7 @@ class RtcpGst(Node):
             f"do-rtcp={str(do_rtcp).lower()} protocols={rtp_protocol} "
             f"ntp-sync={str(ntp_sync).lower()} ! "
             f"{decode_chain} ! "
-            "appsink name=sink emit-signals=false max-buffers=1 drop=true sync=false"
+            "appsink name=sink emit-signals=false max-buffers=2 drop=true sync=false"
         )
 
         self.get_logger().info(f"Starting DS-2CD1321G0-I GStreamer pipeline: {pipeline_str}")
@@ -101,16 +102,17 @@ class RtcpGst(Node):
 
         if mode == "nvcodec":
             dec = "nvh264dec" if is_h264 else "nvh265dec"
-            return f"{depay} ! {dec} ! videoconvert ! video/x-raw,format=BGR"
+            return f"{depay} ! {dec} ! videoconvert n-threads=4 ! video/x-raw,format=BGR"
 
         if mode == "msdk":
             dec = "msdkh264dec" if is_h264 else "msdkh265dec"
-            return f"{depay} ! {dec} ! videoconvert ! video/x-raw,format=BGR"
+            return f"{depay} ! {dec} ! videoconvert n-threads=4 ! video/x-raw,format=BGR"
 
         dec = "avdec_h264" if is_h264 else "avdec_h265"
-        return f"{depay} ! {dec} ! videoconvert ! video/x-raw,format=BGR"
+        return f"{depay} ! {dec} ! videoconvert n-threads=4 ! video/x-raw,format=BGR"
     
     def _capture_loop(self) -> None:
+        frames, window_start = 0, time.monotonic()
         while not self._stop_event.is_set() and rclpy.ok():
             sample = self.appsink.try_pull_sample(self.pull_timeout_ns)
             if sample is None:
@@ -135,10 +137,6 @@ class RtcpGst(Node):
                     )
                     continue
 
-                frame = np.frombuffer(map_info.data, dtype=np.uint8, count=expected_bytes).reshape(
-                    (height, width, 3)
-                )
-
                 msg = Image()
                 msg.header = Header()
                 msg.header.stamp = self.get_clock().now().to_msg()
@@ -148,9 +146,18 @@ class RtcpGst(Node):
                 msg.encoding = "bgr8"
                 msg.is_bigendian = False
                 msg.step = width * 3
-                msg.data = frame.tobytes()
+                # array.array skips rclpy's slow per-byte conversion of bytes
+                data = array.array("B")
+                data.frombytes(map_info.data[:expected_bytes])
+                msg.data = data
 
                 self.publisher_.publish(msg)
+
+                frames += 1
+                elapsed = time.monotonic() - window_start
+                if elapsed >= 2.0:
+                    self.get_logger().info(f"Publishing at {frames / elapsed:.1f} fps")
+                    frames, window_start = 0, time.monotonic()
             finally:
                 buf.unmap(map_info)
 

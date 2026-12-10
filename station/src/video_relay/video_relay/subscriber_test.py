@@ -3,15 +3,16 @@
 ROS 2 sensor_msgs/Image subscriber that displays the feed with OpenCV.
 
 Optimisations:
-  * best-effort, depth-1 QoS (matches the publisher, always the newest frame)
-  * the callback only stores the latest message; a GUI timer does the drawing,
-    so a slow display never backs up the subscription
+  * reliable, depth-1 QoS (matches the publisher, always the newest frame)
+  * ROS spins in a background thread and only stores the latest message; the
+    main thread draws, so a slow display never blocks reception
   * no cv_bridge dependency: numpy view straight onto the message data (no copy
     for the common bgr8/rgb8/mono8 cases)
   * optional FPS overlay and window scaling
 
 Press 'q' or ESC in the window to quit.
 """
+import threading
 import time
 
 import cv2
@@ -28,7 +29,6 @@ class ImageViewerNode(Node):
 
         self.declare_parameter("topic", "camera/image_raw")
         self.declare_parameter("window_name", "RTSP Camera")
-        self.declare_parameter("display_hz", 60.0)
         self.declare_parameter("scale", 1.0)
         self.declare_parameter("show_fps", True)
 
@@ -38,7 +38,7 @@ class ImageViewerNode(Node):
         self.show_fps = bool(p("show_fps").value)
 
         qos = QoSProfile(
-            reliability=ReliabilityPolicy.BEST_EFFORT,
+            reliability=ReliabilityPolicy.RELIABLE,
             history=HistoryPolicy.KEEP_LAST,
             depth=1,
             durability=DurabilityPolicy.VOLATILE,
@@ -52,7 +52,6 @@ class ImageViewerNode(Node):
         self.fps_t0 = time.monotonic()
 
         cv2.namedWindow(self.window, cv2.WINDOW_NORMAL)
-        self.create_timer(1.0 / float(p("display_hz").value), self.on_timer)
         self.get_logger().info(f"Viewing '{p('topic').value}'. Press q/ESC to quit.")
 
     # ------------------------------------------------------------------ ROS
@@ -92,7 +91,8 @@ class ImageViewerNode(Node):
             return cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
         return img  # bgr8: zero-copy view
 
-    def on_timer(self):
+    def draw(self):
+        """Show the newest frame. Returns False when the user quits."""
         msg = self.latest
         if msg is not None:
             stamp = (msg.header.stamp.sec, msg.header.stamp.nanosec)
@@ -115,22 +115,25 @@ class ImageViewerNode(Node):
                                     cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 255, 0), 2, cv2.LINE_AA)
                     cv2.imshow(self.window, frame)
 
-        key = cv2.waitKey(1) & 0xFF
-        if key in (ord("q"), 27):
-            raise KeyboardInterrupt
+        key = cv2.waitKey(5) & 0xFF
+        return key not in (ord("q"), 27)
 
 
 def main():
     rclpy.init()
     node = ImageViewerNode()
+    spin_thread = threading.Thread(target=rclpy.spin, args=(node,), daemon=True)
+    spin_thread.start()
     try:
-        rclpy.spin(node)
+        while rclpy.ok() and node.draw():
+            pass
     except KeyboardInterrupt:
         pass
     finally:
         cv2.destroyAllWindows()
+        rclpy.try_shutdown()
+        spin_thread.join(timeout=2.0)
         node.destroy_node()
-        rclpy.shutdown()
 
 
 if __name__ == "__main__":
