@@ -26,6 +26,7 @@ setup(
         'console_scripts': [
             'rtsp_gst = video_relay.rtsp_gst:main',
             'subscriber_test = video_relay.subscriber_test:main',
+            'rov_cam_pub = video_relay.rov_cam_pub:main',
         ],
     },
 )
