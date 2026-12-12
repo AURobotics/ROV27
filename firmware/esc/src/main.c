@@ -1,10 +1,16 @@
-// Build step 1: clock + LED blink.
-// Pass: LED on PB7 toggles every 500 ms (1 Hz blink). A wrong rate means the clock is wrong.
+// Build step 2: DShot decoder.
+// LED solid = CRC-good frames arriving; LED blinking at 1 Hz = no valid signal.
+// Watch g_frame and g_stats in the debugger while sweeping the throttle.
 #include "at32f421.h"
 #include "board.h"
 #include "clock.h"
+#include "dshot.h"
 
 #define BLINK_HALF_PERIOD_MS  500
+#define SIGNAL_TIMEOUT_MS     100
+
+dshot_frame_t g_frame;
+dshot_stats_t g_stats;
 
 static void led_init(void)
 {
@@ -23,12 +29,29 @@ static void led_init(void)
 
 int main(void)
 {
+  nvic_priority_group_config(NVIC_PRIORITY_GROUP_4);
   clock_init();
   led_init();
+  dshot_init();
+
+  uint32_t last_blink_ms = 0;
 
   while(1)
   {
-    gpio_bits_toggle(LED_GPIO, LED_PIN);
-    delay_ms(BLINK_HALF_PERIOD_MS);
+    dshot_read(&g_frame);
+    dshot_get_stats(&g_stats);
+
+    bool signal_ok = (g_stats.good_frames > 0) &&
+                     (millis() - dshot_last_frame_ms() < SIGNAL_TIMEOUT_MS);
+
+    if(signal_ok)
+    {
+      gpio_bits_set(LED_GPIO, LED_PIN);
+    }
+    else if(millis() - last_blink_ms >= BLINK_HALF_PERIOD_MS)
+    {
+      last_blink_ms = millis();
+      gpio_bits_toggle(LED_GPIO, LED_PIN);
+    }
   }
 }

@@ -21,7 +21,13 @@
 // NEUTRAL  PA1  CMP1_INP1
 // PHA_BEMF PA0  CMP1_INM6    PHB_BEMF PA4  CMP1_INM4    PHC_BEMF PA5  CMP1_INM5
 
-// DSHOT_IN PB4  TMR3_CH1 input capture
+// DShot input: PB4 = TMR3_CH1 (mux 1, RM table 6-2). 220R series + 10k pull-down on board.
+#define DSHOT_GPIO         GPIOB
+#define DSHOT_PIN          GPIO_PINS_4
+#define DSHOT_PIN_SOURCE   GPIO_PINS_SOURCE4
+#define DSHOT_PIN_MUX      GPIO_MUX_1
+#define DSHOT_GPIO_CLK     CRM_GPIOB_PERIPH_CLOCK
+
 // CURRENT  PA3  ADC1_IN3     V_MEASURE PA6  ADC1_IN6
 
 #endif
