@@ -8,9 +8,13 @@ channels = [
     "https://prefix.dev/conda-forge",
 ]
 
+[tasks]
+console = "python -m console.main"
+test = "pytest"
+
 [dependencies]
-python = ">=3.12.13,<3.13"
-pyside6 = ">=6.10.2,<7"
+python = ">=3.11,<3.13"
+pyside6 = ">=6.11.0,<7"
 ros-jazzy-ros-base = ">=0.11.0,<0.12"
 ros-jazzy-std-msgs = ">=5.3.6,<6"
 ros-jazzy-rclpy = ">=7.1.9,<8"
@@ -24,15 +28,5 @@ ninja = ">=1.13.2,<2"
 rosdep = ">=0.26.0,<0.27"
 compilers = ">=1.11.0,<2"
 
-[tasks]
-vid_test = "python src/testing/video_stream_node.py"
-joy_echo = "ros2 topic echo /joy sensor_msgs/msg/Joy"
-joy_monitor = "python src/testing/joy_monitor.py"
-tel_test = "python src/testing/test_telemetry.py"
-
 [pypi-dependencies]
 station = { path = ".", editable = true }
-pyglet = ">=2.1.14, <3"
-
-[target.win-64.activation]
-scripts = ["install\\setup.bat"]
