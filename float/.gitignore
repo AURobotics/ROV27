@@ -1,0 +1,4 @@
+.pio/
+local/
+secrets.h
+software/logs/
