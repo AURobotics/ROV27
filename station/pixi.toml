@@ -11,6 +11,10 @@ channels = [
 [tasks]
 console = "python -m console.main"
 test = "pytest"
+
+[dependencies]
+python = ">=3.11,<3.13"
+pyside6 = ">=6.11.0,<7"
 ros-jazzy-ros-base = ">=0.11.0,<0.12"
 ros-jazzy-std-msgs = ">=5.3.6,<6"
 ros-jazzy-rclpy = ">=7.1.9,<8"
@@ -23,10 +27,6 @@ make = ">=4.4.1,<5"
 ninja = ">=1.13.2,<2"
 rosdep = ">=0.26.0,<0.27"
 compilers = ">=1.11.0,<2"
-
-[dependencies]
-python = ">=3.11,<3.13"
-pyside6 = ">=6.11.0,<7"
 
 [pypi-dependencies]
 station = { path = ".", editable = true }
