@@ -7,7 +7,7 @@ extern TIM_HandleTypeDef htim2;
 #define DSHOT300_BIT_1  225		//"1" bit
 #define DSHOT_FRAME_BITS 16
 
-static uint32_t dshot_dma_buffer[DSHOT_FRAME_BITS + 1];
+static uint16_t dshot_dma_buffer[DSHOT_FRAME_BITS + 1];
 
 uint16_t dshot_prepare_packet(uint16_t throttle, uint8_t telemetry_req) {
     throttle &= 0x07FF;
