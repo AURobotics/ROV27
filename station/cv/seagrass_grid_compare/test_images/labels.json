@@ -1,0 +1,302 @@
+{
+ "000": {
+  "level": 0,
+  "turned_green": 2,
+  "turned_white": 3
+ },
+ "001": {
+  "level": 1,
+  "turned_green": 7,
+  "turned_white": 7
+ },
+ "002": {
+  "level": 2,
+  "turned_green": 5,
+  "turned_white": 5
+ },
+ "003": {
+  "level": 0,
+  "turned_green": 5,
+  "turned_white": 3
+ },
+ "004": {
+  "level": 1,
+  "turned_green": 3,
+  "turned_white": 2
+ },
+ "005": {
+  "level": 2,
+  "turned_green": 8,
+  "turned_white": 6
+ },
+ "006": {
+  "level": 0,
+  "turned_green": 7,
+  "turned_white": 5
+ },
+ "007": {
+  "level": 1,
+  "turned_green": 8,
+  "turned_white": 6
+ },
+ "008": {
+  "level": 2,
+  "turned_green": 7,
+  "turned_white": 6
+ },
+ "009": {
+  "level": 0,
+  "turned_green": 7,
+  "turned_white": 5
+ },
+ "010": {
+  "level": 1,
+  "turned_green": 4,
+  "turned_white": 5
+ },
+ "011": {
+  "level": 2,
+  "turned_green": 8,
+  "turned_white": 4
+ },
+ "012": {
+  "level": 0,
+  "turned_green": 2,
+  "turned_white": 9
+ },
+ "013": {
+  "level": 1,
+  "turned_green": 2,
+  "turned_white": 5
+ },
+ "014": {
+  "level": 2,
+  "turned_green": 6,
+  "turned_white": 5
+ },
+ "015": {
+  "level": 0,
+  "turned_green": 3,
+  "turned_white": 5
+ },
+ "016": {
+  "level": 1,
+  "turned_green": 5,
+  "turned_white": 6
+ },
+ "017": {
+  "level": 2,
+  "turned_green": 6,
+  "turned_white": 5
+ },
+ "018": {
+  "level": 0,
+  "turned_green": 5,
+  "turned_white": 4
+ },
+ "019": {
+  "level": 1,
+  "turned_green": 5,
+  "turned_white": 4
+ },
+ "020": {
+  "level": 2,
+  "turned_green": 4,
+  "turned_white": 2
+ },
+ "021": {
+  "level": 0,
+  "turned_green": 8,
+  "turned_white": 5
+ },
+ "022": {
+  "level": 1,
+  "turned_green": 8,
+  "turned_white": 5
+ },
+ "023": {
+  "level": 2,
+  "turned_green": 4,
+  "turned_white": 5
+ },
+ "024": {
+  "level": 0,
+  "turned_green": 4,
+  "turned_white": 3
+ },
+ "025": {
+  "level": 1,
+  "turned_green": 3,
+  "turned_white": 1
+ },
+ "026": {
+  "level": 2,
+  "turned_green": 3,
+  "turned_white": 12
+ },
+ "027": {
+  "level": 0,
+  "turned_green": 8,
+  "turned_white": 7
+ },
+ "028": {
+  "level": 1,
+  "turned_green": 2,
+  "turned_white": 4
+ },
+ "029": {
+  "level": 2,
+  "turned_green": 5,
+  "turned_white": 4
+ },
+ "030": {
+  "level": 0,
+  "turned_green": 5,
+  "turned_white": 7
+ },
+ "031": {
+  "level": 1,
+  "turned_green": 7,
+  "turned_white": 6
+ },
+ "032": {
+  "level": 2,
+  "turned_green": 7,
+  "turned_white": 4
+ },
+ "033": {
+  "level": 0,
+  "turned_green": 8,
+  "turned_white": 6
+ },
+ "034": {
+  "level": 1,
+  "turned_green": 4,
+  "turned_white": 2
+ },
+ "035": {
+  "level": 2,
+  "turned_green": 5,
+  "turned_white": 8
+ },
+ "036": {
+  "level": 0,
+  "turned_green": 3,
+  "turned_white": 3
+ },
+ "037": {
+  "level": 1,
+  "turned_green": 2,
+  "turned_white": 4
+ },
+ "038": {
+  "level": 2,
+  "turned_green": 4,
+  "turned_white": 6
+ },
+ "039": {
+  "level": 0,
+  "turned_green": 7,
+  "turned_white": 4
+ },
+ "040": {
+  "level": 1,
+  "turned_green": 7,
+  "turned_white": 4
+ },
+ "041": {
+  "level": 2,
+  "turned_green": 4,
+  "turned_white": 10
+ },
+ "042": {
+  "level": 0,
+  "turned_green": 3,
+  "turned_white": 4
+ },
+ "043": {
+  "level": 1,
+  "turned_green": 6,
+  "turned_white": 2
+ },
+ "044": {
+  "level": 2,
+  "turned_green": 4,
+  "turned_white": 0
+ },
+ "045": {
+  "level": 0,
+  "turned_green": 2,
+  "turned_white": 7
+ },
+ "046": {
+  "level": 1,
+  "turned_green": 2,
+  "turned_white": 6
+ },
+ "047": {
+  "level": 2,
+  "turned_green": 6,
+  "turned_white": 4
+ },
+ "048": {
+  "level": 0,
+  "turned_green": 4,
+  "turned_white": 9
+ },
+ "049": {
+  "level": 1,
+  "turned_green": 8,
+  "turned_white": 6
+ },
+ "050": {
+  "level": 2,
+  "turned_green": 7,
+  "turned_white": 6
+ },
+ "051": {
+  "level": 0,
+  "turned_green": 3,
+  "turned_white": 3
+ },
+ "052": {
+  "level": 1,
+  "turned_green": 2,
+  "turned_white": 2
+ },
+ "053": {
+  "level": 2,
+  "turned_green": 6,
+  "turned_white": 3
+ },
+ "054": {
+  "level": 0,
+  "turned_green": 3,
+  "turned_white": 3
+ },
+ "055": {
+  "level": 1,
+  "turned_green": 4,
+  "turned_white": 1
+ },
+ "056": {
+  "level": 2,
+  "turned_green": 5,
+  "turned_white": 3
+ },
+ "057": {
+  "level": 0,
+  "turned_green": 4,
+  "turned_white": 4
+ },
+ "058": {
+  "level": 1,
+  "turned_green": 2,
+  "turned_white": 4
+ },
+ "059": {
+  "level": 2,
+  "turned_green": 4,
+  "turned_white": 5
+ }
+}
