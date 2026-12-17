@@ -54,13 +54,15 @@ class RosWorker(QThread):
             if rclpy.ok():
                 rclpy.shutdown()
 
-        def stop(self):
-            if rclpy.ok():
-                rclpy.shutdown()
-            self.wait()
+    def stop(self):
+        if rclpy.ok():
+            rclpy.shutdown()
+        self.wait()
 
     def camera1_callback(self, msg):
         self.data_received.emit(1, msg)
+        print("massege receive")
+        print(f"Received camera 1: {msg.width}x{msg.height}")
 
     def camera2_callback(self, msg):
         self.data_received.emit(2, msg)
