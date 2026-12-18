@@ -1,0 +1,4 @@
+float32 exposure_time_us
+---
+bool success
+string message
