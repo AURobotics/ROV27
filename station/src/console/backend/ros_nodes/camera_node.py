@@ -4,7 +4,7 @@ import rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Image
-from PySide6.QtCore import QObject, QThread, Signal, Slot
+from PySide6.QtCore import QObject, QThread, Signal
 
 
 CAMERA_1_TOPIC: Final = "/camera1"
@@ -14,9 +14,12 @@ CAMERA_4_TOPIC: Final = "/camera4"
 CAMERA_5_TOPIC: Final = "/camera5"
 
 
-class RosWorker(QThread):
+class CameraWorker(QThread):
+    data_received = Signal(int, Image)
 
-    data_received = Signal(int,object)
+    def __init__(self, parent: QObject | None = None):
+        super().__init__(parent)
+        self.node = None
     
     def run(self):
 
@@ -59,30 +62,19 @@ class RosWorker(QThread):
             rclpy.shutdown()
         self.wait()
 
-    def camera1_callback(self, msg):
+    def camera1_callback(self, msg: Image):
         self.data_received.emit(1, msg)
-        print("massege receive")
+        print("massage received from camera 1")
         print(f"Received camera 1: {msg.width}x{msg.height}")
 
-    def camera2_callback(self, msg):
+    def camera2_callback(self, msg: Image):
         self.data_received.emit(2, msg)
 
-    def camera3_callback(self, msg):
+    def camera3_callback(self, msg: Image):
         self.data_received.emit(3, msg)
 
-    def camera4_callback(self, msg):
+    def camera4_callback(self, msg: Image):
         self.data_received.emit(4, msg)
 
-    def camera5_callback(self, msg):
+    def camera5_callback(self, msg: Image):
         self.data_received.emit(5, msg)
-
-
-# currently backend only to save received image 
-class BackendReceiver(QObject):
-    def __init__(self):
-        super().__init__()
-        self.current_images = {}
-
-    @Slot(int, object)
-    def update_data(self, camera_id, image_msg):
-        self.current_images[camera_id] = image_msg

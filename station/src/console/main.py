@@ -2,26 +2,28 @@ import sys
 from pathlib import Path
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
-from ros_nodes.camera_node import RosWorker , BackendReceiver 
+
+from console.backend.root import BackendRoot
 
 def main():
     app = QGuiApplication(sys.argv)
     engine = QQmlApplicationEngine()
-    ros_worker=RosWorker()
-    backend=BackendReceiver()
 
-    ros_worker.data_received.connect(backend.update_data)
-    ros_worker.start()
-    
-    app.aboutToQuit.connect(ros_worker.stop)
+    backend_root = BackendRoot(app)
+    engine.setInitialProperties({"backend": backend_root})
+
+    app.aboutToQuit.connect(backend_root.shutdown)
 
     qml_file = Path(__file__).resolve().parent / "qml" / "main.qml"
     engine.load(qml_file.as_posix())
 
     if not engine.rootObjects():
+        backend_root.shutdown()
         sys.exit(-1)
 
-    sys.exit(app.exec())
+    exit_code = app.exec()
+    backend_root.shutdown()
+    sys.exit(exit_code)
 
 if __name__ == "__main__":
     main()
