@@ -1,0 +1,47 @@
+# Parameters for rtsp_gst (node class RtcpGst), IP cameras (Hikvision DS-2CD1321G0-I)
+#
+# Layout:
+#   /**          -> shared defaults, applied to every instance
+#   rtsp_camN    -> per-camera values (matches the node name given in the launch file)
+# The two sections never set the same key, so precedence is never an issue.
+
+/**:
+  ros__parameters:
+    codec: "h265"                # "h265" | "h264"
+    decoder_mode: "auto"         # "auto" | "nvcodec" | "msdk" | "cpu"
+    latency: 100                 # ms jitter buffer (must be an integer)
+    do_rtcp: true
+    rtp_protocol: "tcp"          # "tcp" | "udp"
+    ntp_sync: false
+    sync: true
+    pull_timeout_ms: 100
+    max_buffers: 2
+    drop: true
+    emit_signals: false
+
+# ---------------------------------------------------------------- per camera
+# Camera IPs and the RTSP URL (with the password from .env) are built in cameras.launch.py
+ip_cam1:
+  ros__parameters:
+    topic_name: "/rov/cam1/image_raw"
+    frame_id: "camera1_frame"
+
+ip_cam2:
+  ros__parameters:
+    topic_name: "/rov/cam2/image_raw"
+    frame_id: "camera2_frame"
+
+ip_cam3:
+  ros__parameters:
+    topic_name: "/rov/cam3/image_raw"
+    frame_id: "camera3_frame"
+
+usb_cam4:
+  ros__parameters:
+    topic_name: "/rov/cam4/image_raw"
+    frame_id: "camera4_frame"
+
+usb_cam5:
+  ros__parameters:
+    topic_name: "/rov/cam5/image_raw"
+    frame_id: "camera5_frame"

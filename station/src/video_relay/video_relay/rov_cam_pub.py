@@ -35,6 +35,10 @@ class RovCameraPublisher(Node):
         self.declare_parameter("do_rtcp", True)
         self.declare_parameter("ntp_sync", False)
         self.declare_parameter("pull_timeout_ms", 100)
+        self.declare_parameter("sync", False)  # appsink sync (False for lowest latency)
+        self.declare_parameter("max_buffers", 1)  # appsink max-buffers
+        self.declare_parameter("drop", True)  # appsink drop
+        self.declare_parameter("emit_signals", False)  # appsink emit-signals
 
         # ROS 2 topic parameters
         self.declare_parameter("topic_name", "/rov/cam1/image_raw")
@@ -52,6 +56,10 @@ class RovCameraPublisher(Node):
         rtp_protocol = self.get_parameter("rtp_protocol").value.lower()
         do_rtcp = self.get_parameter("do_rtcp").value
         ntp_sync = self.get_parameter("ntp_sync").value
+        sync = self.get_parameter("sync").value
+        max_buffers = self.get_parameter("max_buffers").value
+        drop = self.get_parameter("drop").value
+        emit_signals = self.get_parameter("emit_signals").value
 
         self.topic_name = self.get_parameter("topic_name").value
         self.frame_id = self.get_parameter("frame_id").value
@@ -74,7 +82,7 @@ class RovCameraPublisher(Node):
             pipeline_str = (
                 f"{cam_src} ! video/x-raw,width=1280,height=720,framerate=30/1 ! "
                 "videoconvert n-threads=4 ! video/x-raw,format=BGR ! "
-                "appsink name=sink emit-signals=false max-buffers=1 drop=true sync=false"
+                f"appsink name=sink emit-signals={str(emit_signals).lower()} max-buffers={max_buffers} drop={str(drop).lower()} sync={str(sync).lower()}"
             )
             self.get_logger().info(f"TEST MODE (Webcam {webcam_idx}): {pipeline_str}")
 
@@ -87,7 +95,7 @@ class RovCameraPublisher(Node):
                 f"do-rtcp={str(do_rtcp).lower()} protocols={rtp_protocol} "
                 f"ntp-sync={str(ntp_sync).lower()} ! "
                 f"{decode_chain} ! "
-                "appsink name=sink emit-signals=false max-buffers=1 drop=true sync=false"
+                f"appsink name=sink emit-signals={str(emit_signals).lower()} max-buffers={max_buffers} drop={str(drop).lower()} sync={str(sync).lower()}"
             )
             self.get_logger().info(f"ROV MODE ({rtsp_url}): {pipeline_str}")
 

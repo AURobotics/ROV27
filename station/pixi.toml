@@ -33,6 +33,7 @@ gst-plugins-good = "*" # rtspsrc, rtph265depay
 gst-plugins-bad = "*" # h265parse
 gst-libav = "*" # avdec_h265
 opencv = "*"
+python-dotenv = ">=1.2.4,<2"
 
 [tasks]
 vid_test = "python src/testing/video_stream_node.py"
@@ -47,3 +48,7 @@ pyglet = ">=2.1.14, <3"
 
 [target.win-64.activation]
 scripts = ["install\\setup.bat"]
+
+[activation.env]
+RMW_IMPLEMENTATION = "rmw_cyclonedds_cpp"
+

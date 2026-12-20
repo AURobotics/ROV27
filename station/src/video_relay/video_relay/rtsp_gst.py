@@ -7,6 +7,7 @@ from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from sensor_msgs.msg import Image
+from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy, DurabilityPolicy
 from std_msgs.msg import Header
 
 gi.require_version("Gst", "1.0")
@@ -20,7 +21,7 @@ class RtcpGst(Node):
 
         self.declare_parameter(
             "rtsp_url",
-            "rtsp://admin:au-robotics1@192.168.1.2:554/Streaming/Channels/101",
+            "rtsp://admin:au-robotics1@192.168.1.5:554/Streaming/Channels/101",
         )
         self.declare_parameter("codec", "h265")  # "h265" or "h264"
         # "auto" | "nvv4l2" (Jetson/NVIDIA) | "vaapi" (Intel/AMD VA-API) | "cpu"
@@ -30,9 +31,13 @@ class RtcpGst(Node):
         self.declare_parameter("do_rtcp", True)
         self.declare_parameter("rtp_protocol", "tcp")  # "udp" or "tcp"
         self.declare_parameter("ntp_sync", False)
+        self.declare_parameter("sync", False)
         self.declare_parameter("topic_name", "/camera/image_raw")
         self.declare_parameter("frame_id", "camera_optical_frame")
         self.declare_parameter("pull_timeout_ms", 100)
+        self.declare_parameter("max_buffers", 2)
+        self.declare_parameter("drop", True)
+        self.declare_parameter("emit_signals", False)
 
         rtsp_url = self.get_parameter("rtsp_url").get_parameter_value().string_value.strip()
         codec = self.get_parameter("codec").get_parameter_value().string_value.lower()
@@ -41,14 +46,24 @@ class RtcpGst(Node):
         do_rtcp = self.get_parameter("do_rtcp").get_parameter_value().bool_value
         rtp_protocol = self.get_parameter("rtp_protocol").get_parameter_value().string_value
         ntp_sync = self.get_parameter("ntp_sync").get_parameter_value().bool_value
+        sync = self.get_parameter("sync").get_parameter_value().bool_value
         self.topic_name = self.get_parameter("topic_name").get_parameter_value().string_value
         self.frame_id = self.get_parameter("frame_id").get_parameter_value().string_value
+        self.max_buffers = self.get_parameter("max_buffers").get_parameter_value().integer_value
+        self.drop = self.get_parameter("drop").get_parameter_value().bool_value
+        self.emit_signals = self.get_parameter("emit_signals").get_parameter_value().bool_value
         self.pull_timeout_ns = (
             self.get_parameter("pull_timeout_ms").get_parameter_value().integer_value * 1_000_000
         )
 
         self._cb_group = ReentrantCallbackGroup()
-        self.publisher_ = self.create_publisher(Image, self.topic_name, 1, callback_group=self._cb_group)
+        qos = QoSProfile(
+                    reliability=ReliabilityPolicy.RELIABLE,
+                    history=HistoryPolicy.KEEP_LAST,
+                    depth=1,
+                    durability=DurabilityPolicy.VOLATILE,
+                )
+        self.publisher_ = self.create_publisher(Image, self.topic_name, qos, callback_group=self._cb_group)
 
         Gst.init(None)
         decode_chain = self._build_decode_chain(codec, decoder_mode)
@@ -58,7 +73,7 @@ class RtcpGst(Node):
             f"do-rtcp={str(do_rtcp).lower()} protocols={rtp_protocol} "
             f"ntp-sync={str(ntp_sync).lower()} ! "
             f"{decode_chain} ! "
-            "appsink name=sink emit-signals=false max-buffers=2 drop=true sync=false"
+            f"appsink name=sink emit-signals={str(self.emit_signals).lower()} max-buffers={self.max_buffers} drop={str(self.drop).lower()} sync={str(sync).lower()}"
         )
 
         self.get_logger().info(f"Starting DS-2CD1321G0-I GStreamer pipeline: {pipeline_str}")
