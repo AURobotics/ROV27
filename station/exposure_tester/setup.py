@@ -24,6 +24,7 @@ setup(
     },
     entry_points={
         'console_scripts': [
+            'exposure_client_node = exposure_tester.exposure_client_node:main',
         ],
     },
 )
