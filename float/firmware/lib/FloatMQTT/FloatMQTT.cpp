@@ -105,6 +105,14 @@ void FloatMQTT::stop() {
     connected_.store(false, std::memory_order_release);
 }
 
+bool FloatMQTT::flushOutbox(uint32_t timeout_ms) {
+    const uint32_t start_ms = millis();
+    while (isConnected() && outboxSize() > 0 && (millis() - start_ms) < timeout_ms) {
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+    return outboxSize() == 0;
+}
+
 int FloatMQTT::publish(const char* topic, const char* payload, size_t len, int qos, bool retain) {
     if (client_ == nullptr || !isConnected() || !topic || topic[0] == '\0') {
         return -1;

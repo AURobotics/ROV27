@@ -1,6 +1,8 @@
 #include "FloatComms.h"
 
+#include <ArduinoJson.h>
 #include <stdio.h>
+#include <string.h>
 
 bool FloatComms::begin(const Config& cfg) {
     if (task_handle_ != nullptr) {
@@ -15,6 +17,24 @@ bool FloatComms::begin(const Config& cfg) {
     ota_requested_.store(cfg_.ota_enabled, std::memory_order_relaxed);
     radio_requested_.store(true, std::memory_order_relaxed);
 
+    // Copy company ID and build unidirectional MQTT topics once
+    const char* cid = (cfg_.company_id && cfg_.company_id[0] != '\0')
+                          ? cfg_.company_id
+                          : FLOAT_COMPANY_ID;
+    snprintf(company_id_, sizeof(company_id_), "%s", cid);
+    snprintf(topic_status_, sizeof(topic_status_), "%s/%s/status", FLOAT_MQTT_TOPIC_PREFIX, company_id_);
+    snprintf(topic_telemetry_, sizeof(topic_telemetry_), "%s/%s/telemetry", FLOAT_MQTT_TOPIC_PREFIX, company_id_);
+    snprintf(topic_cmd_, sizeof(topic_cmd_), "%s/%s/cmd", FLOAT_MQTT_TOPIC_PREFIX, company_id_);
+
+    tx_queue_ = xQueueCreate(TX_QUEUE_LEN, sizeof(TelemetryPacket));
+    rx_queue_ = xQueueCreate(RX_QUEUE_LEN, sizeof(CommandItem));
+    if (tx_queue_ == nullptr || rx_queue_ == nullptr) {
+        Serial.println("[Comms] ERROR: Failed to create comms queues!");
+        if (tx_queue_) { vQueueDelete(tx_queue_); tx_queue_ = nullptr; }
+        if (rx_queue_) { vQueueDelete(rx_queue_); rx_queue_ = nullptr; }
+        return false;
+    }
+
     // Avoid wearing out NVS flash on every WiFi.begin() cycle across dives,
     // and disable hidden SDK auto-reconnect so Core 0 controls retry timing cleanly.
     WiFi.persistent(false);
@@ -22,6 +42,33 @@ bool FloatComms::begin(const Config& cfg) {
 
     // Configure OTA once; start()/stop() toggle the listener as Wi-Fi comes & goes.
     ota_.configure(cfg_.ota_hostname, cfg_.ota_password);
+
+    // Configure MQTT once if a broker host was provided; start()/stop() run on Wi-Fi edges.
+    if (cfg_.mqtt_broker_host && cfg_.mqtt_broker_host[0] != '\0') {
+        FloatMQTT::Config mcfg;
+        mcfg.broker_host = cfg_.mqtt_broker_host;
+        mcfg.broker_port = cfg_.mqtt_broker_port;
+        mcfg.client_id   = cfg_.mqtt_client_id;
+        mcfg.username    = cfg_.mqtt_username;
+        mcfg.password    = cfg_.mqtt_password;
+        mcfg.lwt_topic   = topic_status_;
+        mcfg.lwt_payload = "{\"state\":\"OFFLINE\"}";
+        mcfg.lwt_qos     = 1;
+        mcfg.lwt_retain  = true;
+        mcfg.keepalive_s = FLOAT_MQTT_KEEPALIVE_S;
+        mcfg.on_message  = [this](const char* topic, const char* payload, size_t len) {
+            handleIncomingMessage(topic, payload, len);
+        };
+
+        if (mqtt_.configure(mcfg)) {
+            mqtt_.subscribe(topic_cmd_, 1);
+            mqtt_configured_ = true;
+            Serial.printf("[Comms] MQTT configured -> %s:%u (cmd='%s')\n",
+                          cfg_.mqtt_broker_host, cfg_.mqtt_broker_port, topic_cmd_);
+        } else {
+            Serial.println("[Comms] WARN: MQTT configure failed; running Wi-Fi + OTA only");
+        }
+    }
 
     // Event callbacks run in ESP-IDF's system event task: only touch atomics here!
     // Core 0's `taskLoop()` reacts to these flags so `ArduinoOTA` and `WiFi` stay single-threaded.
@@ -40,6 +87,7 @@ bool FloatComms::begin(const Config& cfg) {
             ip_raw_.store(0, std::memory_order_relaxed);
             // rssi_dbm_.store(0, std::memory_order_relaxed);
             last_disconnect_ms_.store(millis(), std::memory_order_relaxed);
+            disconnect_seq_.fetch_add(1, std::memory_order_release);
         },
         ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
 
@@ -55,6 +103,8 @@ bool FloatComms::begin(const Config& cfg) {
     if (ok != pdPASS) {
         Serial.println("[Comms] ERROR: Failed to create Core 0 FloatComms task!");
         task_handle_ = nullptr;
+        vQueueDelete(tx_queue_); tx_queue_ = nullptr;
+        vQueueDelete(rx_queue_); rx_queue_ = nullptr;
         return false;
     }
 
@@ -68,6 +118,25 @@ void FloatComms::setRadioEnabled(bool enabled) {
 
 void FloatComms::setOtaEnabled(bool enabled) {
     ota_requested_.store(enabled, std::memory_order_release);
+}
+
+bool FloatComms::queueTelemetry(const TelemetryPacket& pkt) {
+    if (tx_queue_ == nullptr) {
+        return false;
+    }
+    return xQueueSend(tx_queue_, &pkt, 0) == pdTRUE;
+}
+
+bool FloatComms::popCommand(char* out, size_t out_len) {
+    if (rx_queue_ == nullptr || !out || out_len == 0) {
+        return false;
+    }
+    CommandItem item{};
+    if (xQueueReceive(rx_queue_, &item, 0) != pdTRUE) {
+        return false;
+    }
+    snprintf(out, out_len, "%s", item.payload);
+    return true;
 }
 
 void FloatComms::formatIp(char* out, size_t out_len) const {
@@ -91,7 +160,7 @@ void FloatComms::taskLoop() {
         // 1. Apply any requested radio ON <-> OFF transition (surface vs. underwater dive)
         handleRadioPowerTransition(now_ms);
 
-        // 2. Drive non-blocking Wi-Fi lifecycle + OTA when radio is active
+        // 2. Drive non-blocking Wi-Fi lifecycle, MQTT TX drain, and OTA when radio is active
         if (radio_active_.load(std::memory_order_relaxed)) {
             handleWifiLifecycle(now_ms);
         }
@@ -112,10 +181,9 @@ void FloatComms::handleRadioPowerTransition(uint32_t now_ms) {
         radio_active_.store(true, std::memory_order_release);
         startWifiAttempt(now_ms);
     } else if (!wanted && active) {
-        // Active OTA transfers block inside `ota_.handle()` on Core 0 until finished or failed,
-        // so we only reach here when idle.
-        Serial.println("[Comms] Radio OFF -> shutting down OTA & Wi-Fi (WIFI_OFF for dive)");
+        Serial.println("[Comms] Radio OFF -> shutting down MQTT, OTA & Wi-Fi (WIFI_OFF for dive)");
         if (was_network_up_) {
+            prepareMqttForDive();
             onNetworkDown();
             was_network_up_ = false;
         }
@@ -154,6 +222,20 @@ void FloatComms::handleWifiLifecycle(uint32_t now_ms) {
         //     rssi_dbm_.store(static_cast<int8_t>(WiFi.RSSI()), std::memory_order_relaxed);
         // }
 
+        // Handle MQTT connect/disconnect edges and drain queued telemetry on Core 0
+        if (mqtt_configured_) {
+            const bool mqtt_up = mqtt_.isConnected();
+            if (mqtt_up && !was_mqtt_up_) {
+                was_mqtt_up_ = true;
+                onMqttConnected();
+            } else if (!mqtt_up && was_mqtt_up_) {
+                was_mqtt_up_ = false;
+            }
+            if (mqtt_up) {
+                drainTxQueue();
+            }
+        }
+
         // Sync runtime OTA enable/disable toggle and service incoming OTA packets
         const bool want_ota = ota_requested_.load(std::memory_order_relaxed);
         if (want_ota && !ota_.isReady()) {
@@ -166,12 +248,19 @@ void FloatComms::handleWifiLifecycle(uint32_t now_ms) {
     }
 
     // Not connected yet while radio is ON:
-    // - If an attempt is in flight, give WPA2 + DHCP `attempt_timeout_ms` (10s) to finish.
-    // - Otherwise, wait `retry_cooldown_ms` (3s) after last disconnect before starting a new attempt.
+    // - If an attempt is in flight, watch for a fast STA_DISCONNECTED failure so we fall back
+    //   to `retry_cooldown_ms` (3s) immediately instead of waiting out the full 10s timeout.
+    // - If an attempt hangs silently (e.g. DHCP stall), `attempt_timeout_ms` (10s) aborts it
+    //   cleanly and lets the cooldown settle before starting a fresh `WiFi.begin()`.
     if (attempt_in_flight_) {
-        if (now_ms - last_attempt_start_ms_ >= cfg_.attempt_timeout_ms) {
-            Serial.println("[Comms] Wi-Fi attempt timed out; retrying...");
-            startWifiAttempt(now_ms);
+        if (disconnect_seq_.load(std::memory_order_acquire) != attempt_disc_seq_) {
+            attempt_in_flight_ = false;
+            Serial.println("[Comms] Wi-Fi attempt failed; waiting retry cooldown...");
+        } else if (now_ms - last_attempt_start_ms_ >= cfg_.attempt_timeout_ms) {
+            Serial.println("[Comms] Wi-Fi attempt timed out; resetting for retry...");
+            WiFi.disconnect(false, false);
+            last_disconnect_ms_.store(now_ms, std::memory_order_relaxed);
+            attempt_in_flight_ = false;
         }
     } else {
         const uint32_t last_disc = last_disconnect_ms_.load(std::memory_order_relaxed);
@@ -182,7 +271,7 @@ void FloatComms::handleWifiLifecycle(uint32_t now_ms) {
 }
 
 void FloatComms::startWifiAttempt(uint32_t now_ms) {
-    WiFi.disconnect(false, false);
+    attempt_disc_seq_ = disconnect_seq_.load(std::memory_order_acquire);
     WiFi.begin(cfg_.wifi_ssid, cfg_.wifi_password);
     attempt_in_flight_ = true;
     last_attempt_start_ms_ = now_ms;
@@ -190,17 +279,96 @@ void FloatComms::startWifiAttempt(uint32_t now_ms) {
 
 void FloatComms::onNetworkUp() {
     char ip_buf[16];
-    formatIp(ip_buf, sizeof(ip_buf));   
+    formatIp(ip_buf, sizeof(ip_buf));
     // rssi_dbm_.store(static_cast<int8_t>(WiFi.RSSI()), std::memory_order_relaxed);
     // Serial.printf("[Comms] Wi-Fi GOT_IP: %s | RSSI: %d dBm\n",
     //               ip_buf, static_cast<int>(rssi()));
     Serial.printf("[Comms] Wi-Fi GOT_IP: %s\n", ip_buf);
 
+    if (mqtt_configured_) {
+        mqtt_.start();
+    }
     if (ota_requested_.load(std::memory_order_relaxed)) {
         ota_.start();
     }
 }
 
 void FloatComms::onNetworkDown() {
+    if (mqtt_configured_) {
+        mqtt_.stop();
+        was_mqtt_up_ = false;
+    }
     ota_.stop();
+}
+
+void FloatComms::onMqttConnected() {
+    mqtt_.publish(topic_status_, "{\"state\":\"ONLINE\"}", 1, true);
+}
+
+void FloatComms::drainTxQueue() {
+    TelemetryPacket pkt{};
+    while (mqtt_.isConnected() && xQueuePeek(tx_queue_, &pkt, 0) == pdTRUE) {
+        if (publishTelemetryPacket(pkt) == PublishResult::RETRY) {
+            break; // Keep packet at head of queue to retry on next cycle / reconnect
+        }
+        xQueueReceive(tx_queue_, &pkt, 0);
+    }
+}
+
+FloatComms::PublishResult FloatComms::publishTelemetryPacket(const TelemetryPacket& pkt) {
+    JsonDocument doc;
+    doc["company_id"] = company_id_;
+    doc["time_ms"]    = pkt.time_ms;
+    // Add sensor fields here later (pressure_kpa, depth_m, temp_c, light, ...)
+
+    char payload[256];
+    const size_t len = serializeJson(doc, payload, sizeof(payload));
+    if (len == 0 || len >= sizeof(payload) - 1) {
+        Serial.println("[Comms] ERROR: Telemetry JSON buffer overflow! Dropping malformed packet");
+        return PublishResult::DROP;
+    }
+
+    return (mqtt_.publish(topic_telemetry_, payload, len, 1, false) >= 0)
+               ? PublishResult::SENT
+               : PublishResult::RETRY;
+}
+
+void FloatComms::prepareMqttForDive() {
+    if (!mqtt_configured_ || !mqtt_.isConnected()) {
+        return;
+    }
+
+    // 1. Flush any telemetry packets still waiting in tx_queue_
+    drainTxQueue();
+
+    // 2. Mark status as DIVING (retained) before disconnecting cleanly (prevents LWT OFFLINE)
+    mqtt_.publish(topic_status_, "{\"state\":\"DIVING\"}", 1, true);
+
+    // 3. Wait briefly for QoS 1 broker ACKs so packets aren't dropped by WIFI_OFF
+    if (!mqtt_.flushOutbox(FLOAT_MQTT_DRAIN_TIMEOUT_MS)) {
+        Serial.printf("[Comms] WARN: Diving with %d unconfirmed outbox bytes\n",
+                      mqtt_.outboxSize());
+    }
+}
+
+void FloatComms::handleIncomingMessage(const char* topic, const char* payload, size_t payload_len) {
+    Serial.printf("[Comms] MQTT RX [%s]: %s\n", topic, payload);
+
+    if (rx_queue_ == nullptr || strcmp(topic, topic_cmd_) != 0) {
+        return;
+    }
+
+    if (payload_len >= MAX_CMD_PAYLOAD_LEN) {
+        Serial.printf("[Comms] WARN: Command too long (%u bytes), dropping\n",
+                      static_cast<unsigned>(payload_len));
+        return;
+    }
+
+    CommandItem item{};
+    memcpy(item.payload, payload, payload_len);
+    item.payload[payload_len] = '\0';
+
+    if (xQueueSend(rx_queue_, &item, 0) != pdTRUE) {
+        Serial.println("[Comms] WARN: RX command queue full, dropping command");
+    }
 }

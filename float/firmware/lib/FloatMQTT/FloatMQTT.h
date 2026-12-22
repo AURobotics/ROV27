@@ -76,6 +76,10 @@ public:
     /// Unconfirmed bytes in ESP-IDF's outbox (0 = all QoS 1 publishes ACKed by broker).
     int outboxSize() const { return client_ ? esp_mqtt_client_get_outbox_size(client_) : 0; }
 
+    /// Wait up to `timeout_ms` for all QoS 1 publishes to be ACKed (returns true if drained).
+    /// Call only from Core 0 (`FloatComms`), never from Core 1.
+    bool flushOutbox(uint32_t timeout_ms);
+
     /// Publish a payload. Returns MQTT message ID (>= 0) on success, or -1 if offline/failed.
     /// May block up to `network_timeout_ms` on poor Wi-Fi; call only from Core 0 (`FloatComms`).
     int publish(const char* topic, const char* payload, size_t len, int qos = 1, bool retain = false);
