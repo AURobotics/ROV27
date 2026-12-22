@@ -1,47 +1,41 @@
 #pragma once
 
 #include <atomic>
-#include <functional>
+#include <stdint.h>
 
 /**
- * @brief Surface-only Over-The-Air (OTA) firmware/filesystem updater wrapper.
+ * @brief Surface-only Over-The-Air (OTA) firmware updater (firmware-only; rejects FS images).
  *
- * All lifecycle methods (`configure`, `start`, `stop`, `handle`) are called
- * exclusively from the Core 0 `FloatComms` task so `ArduinoOTA` is never
- * touched concurrently across FreeRTOS tasks.
- *
- * State queries (`isReady`, `isInProgress`) use `std::atomic<bool>` so Core 1
- * can safely check `isInProgress()` before starting a dive.
+ * Wraps ESP32's global `ArduinoOTA` singleton from Core 0 (`FloatComms`):
+ * - `handle()` is non-blocking while idle, but blocks Core 0 for ~10-30 s during an active
+ *   upload (do not attach a short `esp_task_wdt` to Core 0's comms task).
+ * - `stop()` calls `ArduinoOTA.end()`, which also stops global `MDNS`.
+ * - Core 1 can safely poll `isInProgress()` to block dives while flashing.
  */
 class FloatOta {
 public:
-    /// Optional hook invoked right before flashing starts (`is_filesystem == true` for LittleFS image).
-    using PreFlashCallback = std::function<void(bool is_filesystem)>;
-
     FloatOta() = default;
+    FloatOta(const FloatOta&) = delete;
+    FloatOta& operator=(const FloatOta&) = delete;
 
-    /// Configure hostname, optional password, and optional pre-flash safety callback.
-    void configure(const char* hostname,
-                   const char* password,
-                   PreFlashCallback pre_flash_cb = nullptr);
+    /// One-time setup of hostname and optional password.
+    void configure(const char* hostname, const char* password);
 
-    /// Start UDP :3232 + mDNS OTA listener (call once Wi-Fi has a valid IP).
+    /// Bind UDP :3232 + mDNS OTA listener (call once Wi-Fi has an IP).
     void start();
 
     /// Tear down UDP :3232 + mDNS listener (call before WIFI_OFF or on Wi-Fi drop).
     void stop();
 
-    /// Non-blocking poll; call periodically from Core 0 while Wi-Fi is connected.
+    /// Poll UDP :3232 while surfaced and connected.
     void handle();
 
     bool isReady() const { return active_.load(std::memory_order_relaxed); }
     bool isInProgress() const { return in_progress_.load(std::memory_order_acquire); }
 
 private:
-    const char* hostname_ = "aurobotics-float";
-    const char* password_ = nullptr;
-    PreFlashCallback pre_flash_cb_;
     bool configured_ = false;
+    uint8_t last_progress_pct_ = 255;
 
     std::atomic<bool> active_{false};
     std::atomic<bool> in_progress_{false};

@@ -3,7 +3,7 @@
 #include <stdint.h>
 
 // ============================================================================
-// ROV27 Float — Firmware Configuration (Slice 1: Core 0 Wi-Fi + Radio + OTA)
+// ROV27 Float — Firmware Configuration
 // ============================================================================
 
 // Company number assigned by MATE prior to competition (e.g. "EX01")

@@ -13,7 +13,7 @@
 #include "float_config.h"
 
 /**
- * @brief Core 0 Network & Communications Manager (Slice 1: Wi-Fi + Radio Gating + OTA).
+ * @brief Core 0 Network & Communications Manager.
  *
  * Design principles:
  * 1. Runs in its own FreeRTOS task pinned to Core 0 (same core as ESP32 Wi-Fi/TCP stack).
@@ -64,7 +64,7 @@ public:
     bool isOtaEnabled() const { return ota_requested_.load(std::memory_order_relaxed); }
     bool isOtaReady() const { return ota_.isReady(); }
     bool isOtaInProgress() const { return ota_.isInProgress(); }
-    int8_t rssi() const { return rssi_dbm_.load(std::memory_order_relaxed); }
+    // int8_t rssi() const { return rssi_dbm_.load(std::memory_order_relaxed); }
     IPAddress localIp() const { return IPAddress(ip_raw_.load(std::memory_order_relaxed)); }
 
     /// Format current IPv4 into caller-provided buffer (writes "0.0.0.0" when offline).
@@ -78,15 +78,13 @@ private:
     void handleWifiLifecycle(uint32_t now_ms);
     void startWifiAttempt(uint32_t now_ms);
 
-    // Slice 2 hooks (FloatMQTT will plug in right here):
+    // Network link edge handlers (OTA, MQTT, etc.):
     void onNetworkUp();
     void onNetworkDown();
 
     Config cfg_{};
     FloatOta ota_;
     TaskHandle_t task_handle_ = nullptr;
-    wifi_event_id_t evt_got_ip_id_ = 0;
-    wifi_event_id_t evt_disconnected_id_ = 0;
 
     // Cross-task atomic requests & state flags
     std::atomic<bool>     radio_requested_{true};
@@ -94,12 +92,12 @@ private:
     std::atomic<bool>     ota_requested_{true};
     std::atomic<bool>     got_ip_{false};
     std::atomic<uint32_t> ip_raw_{0};
-    std::atomic<int8_t>   rssi_dbm_{0};
+    // std::atomic<int8_t>   rssi_dbm_{0};
     std::atomic<uint32_t> last_disconnect_ms_{0};
 
     // Core 0 task-local state (only accessed inside taskLoop)
     bool     was_network_up_          = false;
     bool     attempt_in_flight_       = false;
     uint32_t last_attempt_start_ms_   = 0;
-    uint32_t last_rssi_sample_ms_     = 0;
+    // uint32_t last_rssi_sample_ms_     = 0;
 };

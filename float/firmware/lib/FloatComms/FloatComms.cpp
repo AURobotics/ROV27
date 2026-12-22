@@ -20,15 +20,12 @@ bool FloatComms::begin(const Config& cfg) {
     WiFi.persistent(false);
     WiFi.setAutoReconnect(false);
 
-    // Configure OTA callbacks once; start()/stop() toggle the listener as Wi-Fi comes & goes.
-    ota_.configure(cfg_.ota_hostname, cfg_.ota_password, [](bool is_fs) {
-        // Slice 3 hook: unmount LittleFS here if `is_fs == true`, and notify MQTT in Slice 2.
-        (void)is_fs;
-    });
+    // Configure OTA once; start()/stop() toggle the listener as Wi-Fi comes & goes.
+    ota_.configure(cfg_.ota_hostname, cfg_.ota_password);
 
     // Event callbacks run in ESP-IDF's system event task: only touch atomics here!
     // Core 0's `taskLoop()` reacts to these flags so `ArduinoOTA` and `WiFi` stay single-threaded.
-    evt_got_ip_id_ = WiFi.onEvent(
+    WiFi.onEvent(
         [this](WiFiEvent_t, WiFiEventInfo_t info) {
             const uint32_t raw_ip = info.got_ip.ip_info.ip.addr;
             ip_raw_.store(raw_ip, std::memory_order_relaxed);
@@ -36,12 +33,12 @@ bool FloatComms::begin(const Config& cfg) {
         },
         ARDUINO_EVENT_WIFI_STA_GOT_IP);
 
-    evt_disconnected_id_ = WiFi.onEvent(
+    WiFi.onEvent(
         [this](WiFiEvent_t, WiFiEventInfo_t info) {
             (void)info;
             got_ip_.store(false, std::memory_order_release);
             ip_raw_.store(0, std::memory_order_relaxed);
-            rssi_dbm_.store(0, std::memory_order_relaxed);
+            // rssi_dbm_.store(0, std::memory_order_relaxed);
             last_disconnect_ms_.store(millis(), std::memory_order_relaxed);
         },
         ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
@@ -115,11 +112,8 @@ void FloatComms::handleRadioPowerTransition(uint32_t now_ms) {
         radio_active_.store(true, std::memory_order_release);
         startWifiAttempt(now_ms);
     } else if (!wanted && active) {
-        // Safety interlock: NEVER cut Wi-Fi power mid-OTA flash or we risk half-written flash
-        if (ota_.isInProgress()) {
-            return;
-        }
-
+        // Active OTA transfers block inside `ota_.handle()` on Core 0 until finished or failed,
+        // so we only reach here when idle.
         Serial.println("[Comms] Radio OFF -> shutting down OTA & Wi-Fi (WIFI_OFF for dive)");
         if (was_network_up_) {
             onNetworkDown();
@@ -128,7 +122,7 @@ void FloatComms::handleRadioPowerTransition(uint32_t now_ms) {
 
         got_ip_.store(false, std::memory_order_release);
         ip_raw_.store(0, std::memory_order_relaxed);
-        rssi_dbm_.store(0, std::memory_order_relaxed);
+        // rssi_dbm_.store(0, std::memory_order_relaxed);
         attempt_in_flight_ = false;
 
         // `wifioff = true`, `eraseap = false` cleanly powers down the RF transceiver
@@ -154,11 +148,11 @@ void FloatComms::handleWifiLifecycle(uint32_t now_ms) {
     }
 
     if (has_ip) {
-        // Refresh cached RSSI once per second for lock-free telemetry queries
-        if (now_ms - last_rssi_sample_ms_ >= 1000U) {
-            last_rssi_sample_ms_ = now_ms;
-            rssi_dbm_.store(static_cast<int8_t>(WiFi.RSSI()), std::memory_order_relaxed);
-        }
+        // // Refresh cached RSSI once per second for lock-free telemetry queries
+        // if (now_ms - last_rssi_sample_ms_ >= 1000U) {
+        //     last_rssi_sample_ms_ = now_ms;
+        //     rssi_dbm_.store(static_cast<int8_t>(WiFi.RSSI()), std::memory_order_relaxed);
+        // }
 
         // Sync runtime OTA enable/disable toggle and service incoming OTA packets
         const bool want_ota = ota_requested_.load(std::memory_order_relaxed);
@@ -196,19 +190,17 @@ void FloatComms::startWifiAttempt(uint32_t now_ms) {
 
 void FloatComms::onNetworkUp() {
     char ip_buf[16];
-    formatIp(ip_buf, sizeof(ip_buf));
-    rssi_dbm_.store(static_cast<int8_t>(WiFi.RSSI()), std::memory_order_relaxed);
-
-    Serial.printf("[Comms] Wi-Fi GOT_IP: %s | RSSI: %d dBm\n",
-                  ip_buf, static_cast<int>(rssi()));
+    formatIp(ip_buf, sizeof(ip_buf));   
+    // rssi_dbm_.store(static_cast<int8_t>(WiFi.RSSI()), std::memory_order_relaxed);
+    // Serial.printf("[Comms] Wi-Fi GOT_IP: %s | RSSI: %d dBm\n",
+    //               ip_buf, static_cast<int>(rssi()));
+    Serial.printf("[Comms] Wi-Fi GOT_IP: %s\n", ip_buf);
 
     if (ota_requested_.load(std::memory_order_relaxed)) {
         ota_.start();
     }
-    // Slice 2: mqtt_.start() will be triggered right here!
 }
 
 void FloatComms::onNetworkDown() {
-    // Slice 2: mqtt_.stop() will be triggered right here!
     ota_.stop();
 }
