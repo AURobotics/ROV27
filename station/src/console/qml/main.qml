@@ -1,10 +1,12 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtMultimedia
 import "components"
 
 ApplicationWindow {
     id: window
+    required property var backend
     visible: true
     width: 1200
     height: 760
@@ -98,26 +100,45 @@ ApplicationWindow {
             Item{
                 CameraPanel {
                     anchors.fill: parent
-                    // Replica of cameras, colors to differentiate them
-                    Rectangle{
-                        color: "blue"
-                        anchors.fill: parent
+                    VideoOutput {
+                        id: camera1
+                        fillMode: VideoOutput.PreserveAspectFit
+
+                        Component.onCompleted: {
+                            window.backend.cameraController.setSink(1, camera1.videoSink)
+                        }
                     }
-                    Rectangle{
-                        color: "yellow"
-                        anchors.fill: parent
+                    VideoOutput {
+                        id: camera2
+                        fillMode: VideoOutput.PreserveAspectFit
+
+                        Component.onCompleted: {
+                            window.backend.cameraController.setSink(2, camera2.videoSink)
+                        }
                     }
-                    Rectangle{
-                        color: "black"
-                        anchors.fill: parent
+                    VideoOutput {
+                        id: camera3
+                        fillMode: VideoOutput.PreserveAspectFit
+
+                        Component.onCompleted: {
+                            window.backend.cameraController.setSink(3, camera3.videoSink)
+                        }
                     }
-                    Rectangle{
-                        color: "red"
-                        anchors.fill: parent
+                    VideoOutput {
+                        id: camera4
+                        fillMode: VideoOutput.PreserveAspectFit
+
+                        Component.onCompleted: {
+                            window.backend.cameraController.setSink(4, camera4.videoSink)
+                        }
                     }
-                    Rectangle{
-                        color: "cyan"
-                        anchors.fill: parent
+                    VideoOutput {
+                        id: camera5
+                        fillMode: VideoOutput.PreserveAspectFit
+
+                        Component.onCompleted: {
+                            window.backend.cameraController.setSink(5, camera5.videoSink)
+                        }
                     }
                 }
             }
@@ -180,3 +201,4 @@ ApplicationWindow {
             }
         }
 }
+

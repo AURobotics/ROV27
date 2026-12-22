@@ -20,9 +20,11 @@ class CameraWorker(QThread):
     def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
         self.node = None
+        self.stopped=False
     
     def run(self):
-
+        if self.stopped:
+            return
         rclpy.init()
         #node name 
         self.node = Node("pyside_camera_node")
@@ -51,15 +53,15 @@ class CameraWorker(QThread):
 
         #keep node running 
         try:
-            rclpy.spin(self.node)
+            while not self.stopped and rclpy.ok(): 
+                rclpy.spin(self.node)
         finally:
             self.node.destroy_node()
             if rclpy.ok():
                 rclpy.shutdown()
 
     def stop(self):
-        if rclpy.ok():
-            rclpy.shutdown()
+        self.stopped=True
         self.wait()
 
     def camera1_callback(self, msg: Image):
