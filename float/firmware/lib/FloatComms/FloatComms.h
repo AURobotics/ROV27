@@ -13,6 +13,7 @@
 #include "FloatMQTT.h"
 #include "FloatOta.h"
 #include "float_config.h"
+#include "float_packet.h"
 
 /**
  * @brief Core 0 Network & Communications Manager.
@@ -28,10 +29,7 @@
 class FloatComms {
 public:
     /// Outgoing telemetry packet queued from Core 1 -> Core 0 and serialized as JSON.
-    /// Expand with sensor fields (pressure, depth, temp, light, etc.) as subsystems come online.
-    struct TelemetryPacket {
-        uint32_t time_ms = 0;
-    };
+    using TelemetryPacket = ::TelemetryPacket;
 
     struct Config {
         const char* wifi_ssid          = nullptr;
@@ -82,16 +80,15 @@ public:
     bool isRadioActive() const { return radio_active_.load(std::memory_order_relaxed); }
     bool isWifiConnected() const { return got_ip_.load(std::memory_order_acquire); }
     bool isMqttConnected() const { return mqtt_.isConnected(); }
-    int  mqttOutboxSize() const { return mqtt_.outboxSize(); }
+    int  mqttOutboxSize() const { return cached_outbox_bytes_.load(std::memory_order_acquire); }
     size_t pendingTxCount() const {
         return tx_queue_ ? static_cast<size_t>(uxQueueMessagesWaiting(tx_queue_)) : 0;
     }
-    /// True if packets are still waiting in `tx_queue_` OR awaiting QoS 1 broker ACKs.
-    bool hasPendingTx() const { return pendingTxCount() > 0 || mqtt_.outboxSize() > 0; }
+    /// True if packets are still waiting/in-flight in `tx_queue_` OR awaiting QoS 1 broker ACKs.
+    bool hasPendingTx() const { return pendingTxCount() > 0 || mqttOutboxSize() > 0; }
     bool isOtaEnabled() const { return ota_requested_.load(std::memory_order_relaxed); }
     bool isOtaReady() const { return ota_.isReady(); }
     bool isOtaInProgress() const { return ota_.isInProgress(); }
-    // int8_t rssi() const { return rssi_dbm_.load(std::memory_order_relaxed); }
     IPAddress localIp() const { return IPAddress(ip_raw_.load(std::memory_order_relaxed)); }
 
     /// Format current IPv4 into caller-provided buffer (writes "0.0.0.0" when offline).
@@ -99,8 +96,10 @@ public:
 
 private:
     static constexpr size_t TX_QUEUE_LEN        = 64;
+    static constexpr size_t MAX_DRAIN_PER_TICK  = 4;
     static constexpr size_t RX_QUEUE_LEN        = 8;
     static constexpr size_t MAX_CMD_PAYLOAD_LEN = 512;
+    static constexpr size_t ACK_RING_LEN        = 4;
 
     struct CommandItem {
         char payload[MAX_CMD_PAYLOAD_LEN];
@@ -123,9 +122,13 @@ private:
     void onNetworkUp();
     void onNetworkDown();
     void onMqttConnected();
-    void drainTxQueue();
-    PublishResult publishTelemetryPacket(const TelemetryPacket& pkt);
+    void drainTxQueue(size_t max_packets = MAX_DRAIN_PER_TICK);
+    PublishResult publishTelemetryPacket(const TelemetryPacket& pkt, int& out_msg_id);
     void prepareMqttForDive();
+    void refreshCachedOutbox();
+    void resetInflightState();
+    void recordAck(int msg_id);
+    bool consumeAck(int msg_id);
 
     // Runs on ESP-IDF's MQTT task: validates length and pushes to `rx_queue_`
     void handleIncomingMessage(const char* topic, const char* payload, size_t payload_len);
@@ -150,15 +153,20 @@ private:
     std::atomic<bool>     ota_requested_{true};
     std::atomic<bool>     got_ip_{false};
     std::atomic<uint32_t> ip_raw_{0};
-    // std::atomic<int8_t>   rssi_dbm_{0};
+    std::atomic<int>      cached_outbox_bytes_{0};
     std::atomic<uint32_t> last_disconnect_ms_{0};
     std::atomic<uint32_t> disconnect_seq_{0};
+
+    // Spinlock-guarded ring of recently ACKed MQTT msg_ids (`MQTT_EVENT_PUBLISHED` -> Core 0)
+    portMUX_TYPE ack_mux_               = portMUX_INITIALIZER_UNLOCKED;
+    int          acked_ids_[ACK_RING_LEN] = {-1, -1, -1, -1};
+    uint8_t      ack_write_idx_         = 0;
 
     // Core 0 task-local state (only accessed inside taskLoop)
     bool     was_network_up_        = false;
     bool     was_mqtt_up_           = false;
     bool     attempt_in_flight_     = false;
+    int      inflight_msg_id_       = -1;
     uint32_t attempt_disc_seq_      = 0;
     uint32_t last_attempt_start_ms_ = 0;
-    // uint32_t last_rssi_sample_ms_   = 0;
 };

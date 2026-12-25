@@ -18,7 +18,7 @@ inline constexpr bool        FLOAT_OTA_ENABLED_DEFAULT = true;
 inline constexpr const char* FLOAT_MQTT_CLIENT_ID        = "aurobotics-float-ex00";
 inline constexpr const char* FLOAT_MQTT_TOPIC_PREFIX     = "aurobotics/float";
 inline constexpr uint16_t    FLOAT_MQTT_PORT             = 1883;
-inline constexpr int         FLOAT_MQTT_KEEPALIVE_S      = 15;
+inline constexpr int         FLOAT_MQTT_KEEPALIVE_S      = 30; // ESP-IDF sends PINGREQ at keepalive/2 (15 s)
 inline constexpr uint32_t    FLOAT_MQTT_DRAIN_TIMEOUT_MS = 2000;
 
 // Non-blocking Wi-Fi reconnect timing (runs inside Core 0 task, zero delay() loops)

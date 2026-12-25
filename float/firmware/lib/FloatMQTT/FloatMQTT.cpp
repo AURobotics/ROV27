@@ -48,11 +48,12 @@ bool FloatMQTT::configure(const Config& cfg) {
         mqtt_cfg.session.last_will.retain  = cfg.lwt_retain ? 1 : 0;
     }
 
-    mqtt_cfg.session.keepalive              = cfg.keepalive_s;
-    mqtt_cfg.network.reconnect_timeout_ms   = cfg.reconnect_timeout_ms;
-    mqtt_cfg.network.timeout_ms             = cfg.network_timeout_ms;
-    mqtt_cfg.network.disable_auto_reconnect = false;
-    mqtt_cfg.buffer.size                    = cfg.buffer_size;
+    mqtt_cfg.session.keepalive                  = cfg.keepalive_s;
+    mqtt_cfg.session.message_retransmit_timeout = cfg.retransmit_timeout_ms;
+    mqtt_cfg.network.reconnect_timeout_ms       = cfg.reconnect_timeout_ms;
+    mqtt_cfg.network.timeout_ms                 = cfg.network_timeout_ms;
+    mqtt_cfg.network.disable_auto_reconnect     = false;
+    mqtt_cfg.buffer.size                        = cfg.buffer_size;
 
     client_ = esp_mqtt_client_init(&mqtt_cfg);
     if (client_ == nullptr) {
@@ -62,7 +63,8 @@ bool FloatMQTT::configure(const Config& cfg) {
         return false;
     }
 
-    on_message_ = cfg.on_message;
+    on_message_   = cfg.on_message;
+    on_published_ = cfg.on_published;
 
     const esp_err_t err = esp_mqtt_client_register_event(client_, MQTT_EVENT_ANY, &FloatMQTT::eventHandler, this);
     if (err != ESP_OK) {
@@ -71,7 +73,8 @@ bool FloatMQTT::configure(const Config& cfg) {
         client_ = nullptr;
         vSemaphoreDelete(subs_mutex_);
         subs_mutex_ = nullptr;
-        on_message_ = nullptr;
+        on_message_   = nullptr;
+        on_published_ = nullptr;
         return false;
     }
 
@@ -157,12 +160,7 @@ bool FloatMQTT::subscribe(const char* topic, int qos) {
     xSemaphoreGive(subs_mutex_);
 
     if (isConnected()) {
-        const int msg_id = esp_mqtt_client_subscribe(client_, topic, qos);
-        if (msg_id < 0) {
-            Serial.printf("[MQTT] Subscribe failed for '%s' (err=%d)\n", topic, msg_id);
-            return false;
-        }
-        Serial.printf("[MQTT] Subscribed to '%s' (qos=%d, msg_id=%d)\n", topic, qos, msg_id);
+        return sendSubscribe(topic, qos);
     }
     return true;
 }
@@ -190,6 +188,12 @@ void FloatMQTT::onEvent(esp_mqtt_event_handle_t event) {
         case MQTT_EVENT_DISCONNECTED:
             connected_.store(false, std::memory_order_release);
             Serial.println("[MQTT] Disconnected from broker");
+            break;
+
+        case MQTT_EVENT_PUBLISHED:
+            if (on_published_) {
+                on_published_(event->msg_id);
+            }
             break;
 
         case MQTT_EVENT_DATA: {
@@ -245,6 +249,16 @@ void FloatMQTT::onEvent(esp_mqtt_event_handle_t event) {
     }
 }
 
+bool FloatMQTT::sendSubscribe(const char* topic, int qos) {
+    const int msg_id = esp_mqtt_client_subscribe(client_, topic, qos);
+    if (msg_id < 0) {
+        Serial.printf("[MQTT] Subscribe failed for '%s' (err=%d)\n", topic, msg_id);
+        return false;
+    }
+    Serial.printf("[MQTT] Subscribed to '%s' (qos=%d, msg_id=%d)\n", topic, qos, msg_id);
+    return true;
+}
+
 void FloatMQTT::resubscribeAll() {
     if (client_ == nullptr || subs_mutex_ == nullptr) {
         return;
@@ -257,13 +271,6 @@ void FloatMQTT::resubscribeAll() {
     xSemaphoreGive(subs_mutex_);
 
     for (const auto& sub : snapshot) {
-        const int msg_id = esp_mqtt_client_subscribe(client_, sub.topic.c_str(), sub.qos);
-        if (msg_id < 0) {
-            Serial.printf("[MQTT] Re-subscribe failed for '%s' (err=%d)\n",
-                          sub.topic.c_str(), msg_id);
-        } else {
-            Serial.printf("[MQTT] Subscribed to '%s' (qos=%d, msg_id=%d)\n",
-                          sub.topic.c_str(), sub.qos, msg_id);
-        }
+        sendSubscribe(sub.topic.c_str(), sub.qos);
     }
 }

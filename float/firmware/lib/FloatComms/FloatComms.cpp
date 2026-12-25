@@ -55,9 +55,12 @@ bool FloatComms::begin(const Config& cfg) {
         mcfg.lwt_payload = "{\"state\":\"OFFLINE\"}";
         mcfg.lwt_qos     = 1;
         mcfg.lwt_retain  = true;
-        mcfg.keepalive_s = FLOAT_MQTT_KEEPALIVE_S;
-        mcfg.on_message  = [this](const char* topic, const char* payload, size_t len) {
+        mcfg.keepalive_s  = FLOAT_MQTT_KEEPALIVE_S;
+        mcfg.on_message   = [this](const char* topic, const char* payload, size_t len) {
             handleIncomingMessage(topic, payload, len);
+        };
+        mcfg.on_published = [this](int msg_id) {
+            recordAck(msg_id);
         };
 
         if (mqtt_.configure(mcfg)) {
@@ -85,7 +88,6 @@ bool FloatComms::begin(const Config& cfg) {
             (void)info;
             got_ip_.store(false, std::memory_order_release);
             ip_raw_.store(0, std::memory_order_relaxed);
-            // rssi_dbm_.store(0, std::memory_order_relaxed);
             last_disconnect_ms_.store(millis(), std::memory_order_relaxed);
             disconnect_seq_.fetch_add(1, std::memory_order_release);
         },
@@ -114,6 +116,9 @@ bool FloatComms::begin(const Config& cfg) {
 
 void FloatComms::setRadioEnabled(bool enabled) {
     radio_requested_.store(enabled, std::memory_order_release);
+    if (task_handle_ != nullptr) {
+        xTaskNotifyGive(task_handle_);
+    }
 }
 
 void FloatComms::setOtaEnabled(bool enabled) {
@@ -124,7 +129,13 @@ bool FloatComms::queueTelemetry(const TelemetryPacket& pkt) {
     if (tx_queue_ == nullptr) {
         return false;
     }
-    return xQueueSend(tx_queue_, &pkt, 0) == pdTRUE;
+    if (xQueueSend(tx_queue_, &pkt, 0) != pdTRUE) {
+        return false;
+    }
+    if (task_handle_ != nullptr) {
+        xTaskNotifyGive(task_handle_);
+    }
+    return true;
 }
 
 bool FloatComms::popCommand(char* out, size_t out_len) {
@@ -165,7 +176,8 @@ void FloatComms::taskLoop() {
             handleWifiLifecycle(now_ms);
         }
 
-        vTaskDelay(period_ticks);
+        // Sleep up to `period_ticks`, waking immediately on `PUBACK` or new queued telemetry
+        ulTaskNotifyTake(pdTRUE, period_ticks);
     }
 }
 
@@ -174,10 +186,12 @@ void FloatComms::handleRadioPowerTransition(uint32_t now_ms) {
     const bool active = radio_active_.load(std::memory_order_relaxed);
 
     if (wanted && !active) {
-        // Surfacing / Boot: power up 2.4 GHz STA radio and kick off non-blocking connect
+        // Surfacing / Boot: power up 2.4 GHz STA radio with modem sleep disabled so router
+        // packets (ARP, MQTT PINGRESP, PUBACK, commands) are never buffered/dropped while awake.
         Serial.printf("[Comms] Radio ON (Core %d) -> connecting to '%s'...\n",
                       xPortGetCoreID(), cfg_.wifi_ssid);
         WiFi.mode(WIFI_STA);
+        WiFi.setSleep(false);
         radio_active_.store(true, std::memory_order_release);
         startWifiAttempt(now_ms);
     } else if (!wanted && active) {
@@ -190,7 +204,6 @@ void FloatComms::handleRadioPowerTransition(uint32_t now_ms) {
 
         got_ip_.store(false, std::memory_order_release);
         ip_raw_.store(0, std::memory_order_relaxed);
-        // rssi_dbm_.store(0, std::memory_order_relaxed);
         attempt_in_flight_ = false;
 
         // `wifioff = true`, `eraseap = false` cleanly powers down the RF transceiver
@@ -216,12 +229,6 @@ void FloatComms::handleWifiLifecycle(uint32_t now_ms) {
     }
 
     if (has_ip) {
-        // // Refresh cached RSSI once per second for lock-free telemetry queries
-        // if (now_ms - last_rssi_sample_ms_ >= 1000U) {
-        //     last_rssi_sample_ms_ = now_ms;
-        //     rssi_dbm_.store(static_cast<int8_t>(WiFi.RSSI()), std::memory_order_relaxed);
-        // }
-
         // Handle MQTT connect/disconnect edges and drain queued telemetry on Core 0
         if (mqtt_configured_) {
             const bool mqtt_up = mqtt_.isConnected();
@@ -230,9 +237,12 @@ void FloatComms::handleWifiLifecycle(uint32_t now_ms) {
                 onMqttConnected();
             } else if (!mqtt_up && was_mqtt_up_) {
                 was_mqtt_up_ = false;
+                resetInflightState();
             }
             if (mqtt_up) {
                 drainTxQueue();
+            } else {
+                refreshCachedOutbox();
             }
         }
 
@@ -280,9 +290,6 @@ void FloatComms::startWifiAttempt(uint32_t now_ms) {
 void FloatComms::onNetworkUp() {
     char ip_buf[16];
     formatIp(ip_buf, sizeof(ip_buf));
-    // rssi_dbm_.store(static_cast<int8_t>(WiFi.RSSI()), std::memory_order_relaxed);
-    // Serial.printf("[Comms] Wi-Fi GOT_IP: %s | RSSI: %d dBm\n",
-    //               ip_buf, static_cast<int>(rssi()));
     Serial.printf("[Comms] Wi-Fi GOT_IP: %s\n", ip_buf);
 
     if (mqtt_configured_) {
@@ -298,39 +305,71 @@ void FloatComms::onNetworkDown() {
         mqtt_.stop();
         was_mqtt_up_ = false;
     }
+    resetInflightState();
+    cached_outbox_bytes_.store(0, std::memory_order_release);
     ota_.stop();
 }
 
 void FloatComms::onMqttConnected() {
+    resetInflightState();
     mqtt_.publish(topic_status_, "{\"state\":\"ONLINE\"}", 1, true);
+    refreshCachedOutbox();
 }
 
-void FloatComms::drainTxQueue() {
+void FloatComms::drainTxQueue(size_t max_packets) {
     TelemetryPacket pkt{};
-    while (mqtt_.isConnected() && xQueuePeek(tx_queue_, &pkt, 0) == pdTRUE) {
-        if (publishTelemetryPacket(pkt) == PublishResult::RETRY) {
-            break; // Keep packet at head of queue to retry on next cycle / reconnect
+    for (size_t step = 0; step < max_packets && mqtt_.isConnected(); ++step) {
+        if (inflight_msg_id_ >= 0) {
+            if (!consumeAck(inflight_msg_id_)) {
+                break; // Keep packet at head of tx_queue_ until broker PUBACK arrives
+            }
+            xQueueReceive(tx_queue_, &pkt, 0);
+            inflight_msg_id_ = -1;
         }
-        xQueueReceive(tx_queue_, &pkt, 0);
+
+        if (xQueuePeek(tx_queue_, &pkt, 0) != pdTRUE) {
+            break;
+        }
+
+        int msg_id = -1;
+        const PublishResult res = publishTelemetryPacket(pkt, msg_id);
+        if (res == PublishResult::DROP) {
+            xQueueReceive(tx_queue_, &pkt, 0);
+            continue;
+        }
+        if (res == PublishResult::RETRY) {
+            break;
+        }
+        inflight_msg_id_ = msg_id;
     }
+    refreshCachedOutbox();
 }
 
-FloatComms::PublishResult FloatComms::publishTelemetryPacket(const TelemetryPacket& pkt) {
+FloatComms::PublishResult FloatComms::publishTelemetryPacket(const TelemetryPacket& pkt,
+                                                             int& out_msg_id) {
     JsonDocument doc;
-    doc["company_id"] = company_id_;
-    doc["time_ms"]    = pkt.time_ms;
-    // Add sensor fields here later (pressure_kpa, depth_m, temp_c, light, ...)
+    doc["company_id"]   = company_id_;
+    doc["seq"]          = pkt.seq;
+    doc["profile_id"]   = pkt.profile_id;
+    doc["time_ms"]      = pkt.time_ms;
+    doc["pressure_kpa"] = pkt.pressure_kpa;
+    doc["depth_m"]      = pkt.depth_m;
+    doc["temp_c"]       = pkt.temp_c;
+    doc["light"]        = pkt.light;
 
-    char payload[256];
+    char payload[320];
     const size_t len = serializeJson(doc, payload, sizeof(payload));
-    if (len == 0 || len >= sizeof(payload) - 1) {
+    if (doc.overflowed() || len == 0 || len >= sizeof(payload) - 1) {
         Serial.println("[Comms] ERROR: Telemetry JSON buffer overflow! Dropping malformed packet");
         return PublishResult::DROP;
     }
 
-    return (mqtt_.publish(topic_telemetry_, payload, len, 1, false) >= 0)
-               ? PublishResult::SENT
-               : PublishResult::RETRY;
+    const int msg_id = mqtt_.publish(topic_telemetry_, payload, len, 1, false);
+    if (msg_id < 0) {
+        return PublishResult::RETRY;
+    }
+    out_msg_id = msg_id;
+    return PublishResult::SENT;
 }
 
 void FloatComms::prepareMqttForDive() {
@@ -338,22 +377,77 @@ void FloatComms::prepareMqttForDive() {
         return;
     }
 
-    // 1. Flush any telemetry packets still waiting in tx_queue_
-    drainTxQueue();
+    // 1. Drain queued telemetry and wait for broker PUBACKs before popping from tx_queue_
+    const uint32_t start_ms = millis();
+    while (mqtt_.isConnected() &&
+           uxQueueMessagesWaiting(tx_queue_) > 0 &&
+           (millis() - start_ms) < FLOAT_MQTT_DRAIN_TIMEOUT_MS) {
+        drainTxQueue(TX_QUEUE_LEN);
+        if (uxQueueMessagesWaiting(tx_queue_) > 0) {
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(20));
+        }
+    }
 
     // 2. Mark status as DIVING (retained) before disconnecting cleanly (prevents LWT OFFLINE)
     mqtt_.publish(topic_status_, "{\"state\":\"DIVING\"}", 1, true);
 
-    // 3. Wait briefly for QoS 1 broker ACKs so packets aren't dropped by WIFI_OFF
-    if (!mqtt_.flushOutbox(FLOAT_MQTT_DRAIN_TIMEOUT_MS)) {
-        Serial.printf("[Comms] WARN: Diving with %d unconfirmed outbox bytes\n",
-                      mqtt_.outboxSize());
+    // 3. Wait briefly for the DIVING status QoS 1 ACK
+    const uint32_t elapsed_ms = millis() - start_ms;
+    const uint32_t rem_ms = (elapsed_ms < FLOAT_MQTT_DRAIN_TIMEOUT_MS)
+                                ? (FLOAT_MQTT_DRAIN_TIMEOUT_MS - elapsed_ms)
+                                : 250U;
+    if (!mqtt_.flushOutbox(rem_ms)) {
+        Serial.printf("[Comms] WARN: Diving with %d unconfirmed outbox bytes (%u telemetry still queued)\n",
+                      mqtt_.outboxSize(),
+                      static_cast<unsigned>(uxQueueMessagesWaiting(tx_queue_)));
+    }
+    refreshCachedOutbox();
+}
+
+void FloatComms::refreshCachedOutbox() {
+    const int bytes = (mqtt_configured_ && mqtt_.isConnected()) ? mqtt_.outboxSize() : 0;
+    cached_outbox_bytes_.store(bytes, std::memory_order_release);
+}
+
+void FloatComms::resetInflightState() {
+    inflight_msg_id_ = -1;
+    portENTER_CRITICAL(&ack_mux_);
+    for (size_t i = 0; i < ACK_RING_LEN; ++i) {
+        acked_ids_[i] = -1;
+    }
+    ack_write_idx_ = 0;
+    portEXIT_CRITICAL(&ack_mux_);
+}
+
+void FloatComms::recordAck(int msg_id) {
+    if (msg_id < 0) {
+        return;
+    }
+    portENTER_CRITICAL(&ack_mux_);
+    acked_ids_[ack_write_idx_ % ACK_RING_LEN] = msg_id;
+    ++ack_write_idx_;
+    portEXIT_CRITICAL(&ack_mux_);
+
+    if (task_handle_ != nullptr) {
+        xTaskNotifyGive(task_handle_);
     }
 }
 
-void FloatComms::handleIncomingMessage(const char* topic, const char* payload, size_t payload_len) {
-    Serial.printf("[Comms] MQTT RX [%s]: %s\n", topic, payload);
+bool FloatComms::consumeAck(int msg_id) {
+    bool found = false;
+    portENTER_CRITICAL(&ack_mux_);
+    for (size_t i = 0; i < ACK_RING_LEN; ++i) {
+        if (acked_ids_[i] == msg_id) {
+            acked_ids_[i] = -1;
+            found = true;
+            break;
+        }
+    }
+    portEXIT_CRITICAL(&ack_mux_);
+    return found;
+}
 
+void FloatComms::handleIncomingMessage(const char* topic, const char* payload, size_t payload_len) {
     if (rx_queue_ == nullptr || strcmp(topic, topic_cmd_) != 0) {
         return;
     }
@@ -363,6 +457,8 @@ void FloatComms::handleIncomingMessage(const char* topic, const char* payload, s
                       static_cast<unsigned>(payload_len));
         return;
     }
+
+    Serial.printf("[Comms] MQTT RX [%s]: %s\n", topic, payload);
 
     CommandItem item{};
     memcpy(item.payload, payload, payload_len);
