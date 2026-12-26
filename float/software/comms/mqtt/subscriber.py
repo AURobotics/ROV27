@@ -8,22 +8,13 @@ import threading
 
 import paho.mqtt.client as mqtt
 
-try:
-    from .protocol import (
-        DEFAULT_COMPANY_ID,
-        FloatTopics,
-        TelemetryPacket,
-        encode_command,
-        parse_status,
-    )
-except ImportError:
-    from protocol import (
-        DEFAULT_COMPANY_ID,
-        FloatTopics,
-        TelemetryPacket,
-        encode_command,
-        parse_status,
-    )
+from .protocol import (
+    DEFAULT_COMPANY_ID,
+    FloatTopics,
+    TelemetryPacket,
+    encode_command,
+    parse_status,
+)
 
 PacketCallback = Callable[[TelemetryPacket], None]
 StatusCallback = Callable[[str, bool], None]

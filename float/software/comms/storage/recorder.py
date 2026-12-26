@@ -8,10 +8,9 @@ from pathlib import Path
 import threading
 from typing import TextIO
 
-try:
-    from .protocol import TelemetryPacket
-except ImportError:
-    from protocol import TelemetryPacket
+from ..mqtt.protocol import TelemetryPacket
+
+DEFAULT_LOGS_ROOT = Path(__file__).resolve().parents[2] / "logs"
 
 CSV_COLUMNS = (
     "received_utc",
@@ -34,7 +33,7 @@ class PacketRecorder:
     """
 
     def __init__(self, logs_root: Path | None = None, session_name: str | None = None) -> None:
-        root = logs_root or (Path(__file__).resolve().parent / "logs")
+        root = logs_root or DEFAULT_LOGS_ROOT
         name = session_name or datetime.now().strftime("%Y%m%d_%H%M%S")
         self.logs_root = root
         self.session_dir = root / name

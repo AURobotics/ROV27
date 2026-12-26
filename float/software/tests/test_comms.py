@@ -1,4 +1,4 @@
-"""Unit tests for the ROV27 float shore MQTT modules."""
+"""Unit tests for the ROV27 float shore `comms` package."""
 
 from __future__ import annotations
 
@@ -6,15 +6,19 @@ import csv
 import json
 from pathlib import Path
 import tempfile
+import threading
 import unittest
 
-from software.broker import MosquittoBroker, is_broker_reachable, is_local_host
-from software.protocol import FloatTopics, TelemetryPacket, encode_command, parse_status
-from software.recorder import PacketRecorder
-from software.subscriber import FloatSubscriber
+import paho.mqtt.client as mqtt
+
+from software.comms import DEFAULT_COMPANY_ID, FloatTopics, ShoreComms, TelemetryPacket
+from software.comms.mqtt.broker import MosquittoBroker, is_broker_reachable, is_local_host
+from software.comms.mqtt.protocol import encode_command, parse_status
+from software.comms.mqtt.subscriber import FloatSubscriber
+from software.comms.storage.recorder import DEFAULT_LOGS_ROOT, PacketRecorder
 
 
-class ShoreSoftwareTests(unittest.TestCase):
+class ShoreCommsTests(unittest.TestCase):
     def test_packet_codec_and_company_filter(self) -> None:
         raw = json.dumps(
             {
@@ -28,7 +32,7 @@ class ShoreSoftwareTests(unittest.TestCase):
                 "light": 0.421,
             }
         )
-        pkt = TelemetryPacket.from_json(raw, expected_company_id="EX00")
+        pkt = TelemetryPacket.from_json(raw, expected_company_id=DEFAULT_COMPANY_ID)
         self.assertEqual(pkt.seq, 3)
         self.assertEqual(pkt.profile_id, 1)
         self.assertIn("20.05 kPa", pkt.format_display())
@@ -49,14 +53,14 @@ class ShoreSoftwareTests(unittest.TestCase):
             "light": 0.5,
         }
         bad_cases = [
-            {**base, "company_id": 123},          # non-string company_id
-            {**base, "company_id": "   "},        # blank company_id
-            {**base, "pressure_kpa": None},       # NaN/Inf serialized as null
-            {**base, "depth_m": float("nan")},    # non-finite float
-            {**base, "temp_c": float("inf")},     # infinite float
-            {**base, "seq": -1},                  # negative seq
-            {**base, "time_ms": True},            # bool masquerading as int
-            {k: v for k, v in base.items() if k != "seq"},  # missing required seq
+            {**base, "company_id": 123},
+            {**base, "company_id": "   "},
+            {**base, "pressure_kpa": None},
+            {**base, "depth_m": float("nan")},
+            {**base, "temp_c": float("inf")},
+            {**base, "seq": -1},
+            {**base, "time_ms": True},
+            {k: v for k, v in base.items() if k != "seq"},
         ]
         for case in bad_cases:
             with self.assertRaises(ValueError):
@@ -70,7 +74,10 @@ class ShoreSoftwareTests(unittest.TestCase):
         self.assertEqual(parse_status(b'{"state":"DIVING"}'), "DIVING")
         self.assertEqual(encode_command("dive"), '{"cmd":"dive"}')
 
-    def test_recorder_writes_all_and_per_profile_csvs_with_latest_symlink(self) -> None:
+    def test_recorder_defaults_to_software_logs_and_writes_csvs(self) -> None:
+        software_root = Path(__file__).resolve().parents[1]
+        self.assertEqual(DEFAULT_LOGS_ROOT, software_root / "logs")
+
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             with PacketRecorder(logs_root=root, session_name="run_1") as rec:
@@ -111,14 +118,14 @@ class ShoreSoftwareTests(unittest.TestCase):
             ).encode("utf-8")
             sub._handle_telemetry(payload)
 
-        feed(0, 5000)   # initial Mic'd Up
-        feed(0, 5000)   # QoS 1 duplicate of seq=0 -> ignored
-        feed(0, 6200)   # immediate reboot with new boot time_ms -> accepted
+        feed(0, 5000)
+        feed(0, 5000)
+        feed(0, 6200)
         feed(1, 10000)
-        feed(1, 10000)  # QoS 1 duplicate of seq=1 -> ignored
+        feed(1, 10000)
         feed(2, 15000)
-        feed(1, 8500)   # reboot skipping seq=0 (new time_ms for seq=1) -> accepted
-        feed(0, 6200)   # reboot after seq > 0 (even with same time_ms) -> accepted
+        feed(1, 8500)
+        feed(0, 6200)
         feed(1, 12000)
 
         self.assertEqual(
@@ -155,6 +162,77 @@ class ShoreSoftwareTests(unittest.TestCase):
         with MosquittoBroker(host="127.0.0.1", port=18894):
             self.assertTrue(is_broker_reachable("127.0.0.1", 18894))
         self.assertFalse(is_broker_reachable("127.0.0.1", 18894))
+
+    def test_shore_comms_facade_end_to_end(self) -> None:
+        port = 18895
+        packet_event = threading.Event()
+        cmd_event = threading.Event()
+        received_packets: list[TelemetryPacket] = []
+        received_cmds: list[str] = []
+
+        with tempfile.TemporaryDirectory() as tmp:
+            logs_root = Path(tmp)
+            with ShoreComms(
+                host="127.0.0.1",
+                port=port,
+                company_id="EX00",
+                on_packet=lambda p: (received_packets.append(p), packet_event.set()),
+                logs_root=logs_root,
+                session_name="facade_test",
+            ) as comms:
+                self.assertEqual(comms.session_dir, logs_root / "facade_test")
+
+                sim_float = mqtt.Client(
+                    callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
+                    client_id="sim-float-test",
+                )
+                ready = threading.Event()
+
+                def on_connect(client, _ud, _fl, _rc, _pr) -> None:
+                    client.subscribe(comms.topics.cmd, qos=1)
+                    ready.set()
+
+                def on_message(_client, _ud, msg) -> None:
+                    received_cmds.append(msg.payload.decode("utf-8"))
+                    cmd_event.set()
+
+                sim_float.on_connect = on_connect
+                sim_float.on_message = on_message
+                sim_float.connect("127.0.0.1", port, keepalive=30)
+                sim_float.loop_start()
+                try:
+                    self.assertTrue(ready.wait(2.0))
+                    sim_float.publish(comms.topics.status, '{"state":"ONLINE"}', qos=1, retain=True).wait_for_publish()
+                    sim_float.publish(
+                        comms.topics.telemetry,
+                        json.dumps(
+                            {
+                                "company_id": "EX00",
+                                "seq": 1,
+                                "profile_id": 1,
+                                "time_ms": 57270,
+                                "pressure_kpa": 19.3,
+                                "depth_m": 1.97,
+                                "temp_c": 23.85,
+                                "light": 0.42,
+                            }
+                        ),
+                        qos=1,
+                    ).wait_for_publish()
+
+                    self.assertTrue(packet_event.wait(2.0))
+                    self.assertEqual(len(received_packets), 1)
+                    self.assertTrue(comms.is_float_online)
+
+                    self.assertTrue(comms.send_command("dive"))
+                    self.assertTrue(cmd_event.wait(2.0))
+                    self.assertEqual(received_cmds, ['{"cmd":"dive"}'])
+                finally:
+                    sim_float.disconnect()
+                    sim_float.loop_stop()
+
+            self.assertTrue((logs_root / "latest" / "profile_1.csv").exists())
+            self.assertFalse(is_broker_reachable("127.0.0.1", port))
 
 
 if __name__ == "__main__":
