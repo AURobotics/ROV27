@@ -117,13 +117,35 @@ class ShoreSoftwareTests(unittest.TestCase):
         feed(1, 10000)
         feed(1, 10000)  # QoS 1 duplicate of seq=1 -> ignored
         feed(2, 15000)
+        feed(1, 8500)   # reboot skipping seq=0 (new time_ms for seq=1) -> accepted
         feed(0, 6200)   # reboot after seq > 0 (even with same time_ms) -> accepted
         feed(1, 12000)
 
         self.assertEqual(
             received,
-            [(0, 5000), (0, 6200), (1, 10000), (2, 15000), (0, 6200), (1, 12000)],
+            [
+                (0, 5000),
+                (0, 6200),
+                (1, 10000),
+                (2, 15000),
+                (1, 8500),
+                (0, 6200),
+                (1, 12000),
+            ],
         )
+
+    def test_subscriber_tracks_float_state_and_unique_client_id(self) -> None:
+        sub_default = FloatSubscriber(company_id="EX00")
+        self.assertTrue(sub_default.client_id.startswith("rov27-float-shore-ex00-"))
+        self.assertIsNone(sub_default.float_state)
+
+        sub_default._handle_status(b'{"state":"ONLINE"}', retained=True)
+        self.assertEqual(sub_default.float_state, "ONLINE")
+        sub_default._handle_status(b'{"state":"DIVING"}', retained=False)
+        self.assertEqual(sub_default.float_state, "DIVING")
+
+        sub_custom = FloatSubscriber(company_id="EX00", client_id="gui-viewer")
+        self.assertEqual(sub_custom.client_id, "gui-viewer")
 
     def test_managed_broker_supports_custom_port_automatically(self) -> None:
         self.assertTrue(is_local_host("127.0.0.1"))

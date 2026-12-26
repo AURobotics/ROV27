@@ -62,6 +62,11 @@ def main() -> int:
                             continue
                         if cmd in ("q", "quit", "exit"):
                             break
+                        if sub.float_state != "ONLINE":
+                            print(
+                                f"[Shore] WARN: Float state is {sub.float_state or 'UNKNOWN'} "
+                                "(command will be missed if float is offline)"
+                            )
                         if sub.send_command(cmd):
                             print(f"[Shore -> Float] Sent '{cmd}'")
                         else:

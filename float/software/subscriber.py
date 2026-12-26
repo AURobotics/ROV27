@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import os
 import threading
 
 import paho.mqtt.client as mqtt
@@ -38,33 +39,41 @@ class FloatSubscriber:
         company_id: str = DEFAULT_COMPANY_ID,
         on_packet: PacketCallback | None = None,
         on_status: StatusCallback | None = None,
+        client_id: str | None = None,
     ) -> None:
         self.host = host
         self.port = port
         self.topics = FloatTopics(company_id=company_id)
         self.on_packet = on_packet
         self.on_status = on_status
+        self.client_id = client_id or f"rov27-float-shore-{company_id.lower()}-{os.getpid()}"
 
         self._lock = threading.Lock()
-        self._seen: dict[int, int] = {}
+        self._seen: dict[tuple[int, int], int] = {}
+        self._float_state: str | None = None
 
         self._client = mqtt.Client(
             callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
-            client_id=f"rov27-float-shore-{company_id.lower()}",
+            client_id=self.client_id,
         )
         self._client.on_connect = self._on_connect
         self._client.on_message = self._on_message
+
+    @property
+    def float_state(self) -> str | None:
+        with self._lock:
+            return self._float_state
 
     def start(self) -> None:
         self._client.connect(self.host, self.port, keepalive=30)
         self._client.loop_start()
 
     def stop(self) -> None:
-        self._client.loop_stop()
         try:
             self._client.disconnect()
         except Exception:
             pass
+        self._client.loop_stop()
 
     def send_command(self, cmd: str) -> bool:
         payload = encode_command(cmd)
@@ -95,6 +104,8 @@ class FloatSubscriber:
             state = parse_status(payload)
         except ValueError:
             state = payload.decode("utf-8", errors="replace")
+        with self._lock:
+            self._float_state = state
         if self.on_status is not None:
             self.on_status(state, retained)
 
@@ -105,17 +116,14 @@ class FloatSubscriber:
             print(f"[Subscriber] Dropped invalid packet: {exc}")
             return
 
+        key = (pkt.profile_id, pkt.seq)
         with self._lock:
             if pkt.seq == 0 and len(self._seen) > 1:
                 # Sequence restarted at 0 after advancing past 0 -> ESP32 rebooted
                 self._seen.clear()
-            elif pkt.seq == 0 and 0 in self._seen and self._seen[0] != pkt.time_ms:
-                # Rebooted right after Mic'd Up with a new float boot timestamp
-                self._seen.clear()
-
-            if pkt.seq in self._seen:
+            if self._seen.get(key) == pkt.time_ms:
                 return
-            self._seen[pkt.seq] = pkt.time_ms
+            self._seen[key] = pkt.time_ms
 
         if self.on_packet is not None:
             self.on_packet(pkt)

@@ -8,6 +8,7 @@ import socket
 import subprocess
 import tempfile
 import time
+from typing import IO
 
 DEFAULT_PORT = 1883
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "0.0.0.0", ""}
@@ -56,7 +57,8 @@ class MosquittoBroker:
         self.port = port
         self._explicit_config = config_path
         self._temp_config: Path | None = None
-        self._proc: subprocess.Popen[str] | None = None
+        self._stderr_file: IO[str] | None = None
+        self._proc: subprocess.Popen[bytes] | None = None
 
     def start(self) -> None:
         if not is_local_host(self.host):
@@ -78,17 +80,21 @@ class MosquittoBroker:
             raise RuntimeError("'mosquitto' binary not found in PATH")
 
         config_path = self._resolve_config()
+        # Use an unlinked temp file instead of subprocess.PIPE so long-running mosquitto
+        # logs can never fill a 64 KB pipe buffer and block the broker.
+        self._stderr_file = tempfile.TemporaryFile(mode="w+", encoding="utf-8")
         self._proc = subprocess.Popen(
             [binary, "-c", str(config_path)],
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            text=True,
+            stderr=self._stderr_file,
         )
 
         deadline = time.monotonic() + 2.5
         while time.monotonic() < deadline:
             if self._proc.poll() is not None:
-                err = (self._proc.stderr.read() if self._proc.stderr else "").strip()
+                self._stderr_file.flush()
+                self._stderr_file.seek(0)
+                err = self._stderr_file.read().strip()
                 self.stop()
                 raise RuntimeError(f"mosquitto exited immediately: {err}")
             if is_broker_reachable("127.0.0.1", self.port):
@@ -108,10 +114,12 @@ class MosquittoBroker:
                 except subprocess.TimeoutExpired:
                     self._proc.kill()
                     self._proc.wait(timeout=1.0)
-            if self._proc.stderr:
-                self._proc.stderr.close()
             self._proc = None
             print("[Broker] Stopped managed mosquitto")
+
+        if self._stderr_file is not None:
+            self._stderr_file.close()
+            self._stderr_file = None
 
         if self._temp_config is not None:
             self._temp_config.unlink(missing_ok=True)
