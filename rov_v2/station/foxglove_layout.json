@@ -1,0 +1,97 @@
+{
+  "configById": {
+    "Plot!depth": {
+      "title": "Depth (m)",
+      "showLegend": true,
+      "xAxisVal": "timestamp",
+      "isSynced": true,
+      "paths": [
+        {
+          "value": "/setpoint/depth.data",
+          "enabled": true,
+          "timestampMethod": "receiveTime"
+        },
+        {
+          "value": "/sensors/depth.data",
+          "enabled": true,
+          "timestampMethod": "receiveTime"
+        }
+      ]
+    },
+    "Plot!roll": {
+      "title": "Roll (deg)",
+      "showLegend": true,
+      "xAxisVal": "timestamp",
+      "isSynced": true,
+      "paths": [
+        {
+          "value": "/setpoint/attitude.x",
+          "enabled": true,
+          "timestampMethod": "receiveTime"
+        },
+        {
+          "value": "/sensors/attitude.x",
+          "enabled": true,
+          "timestampMethod": "receiveTime"
+        }
+      ]
+    },
+    "Plot!pitch": {
+      "title": "Pitch (deg)",
+      "showLegend": true,
+      "xAxisVal": "timestamp",
+      "isSynced": true,
+      "paths": [
+        {
+          "value": "/setpoint/attitude.y",
+          "enabled": true,
+          "timestampMethod": "receiveTime"
+        },
+        {
+          "value": "/sensors/attitude.y",
+          "enabled": true,
+          "timestampMethod": "receiveTime"
+        }
+      ]
+    },
+    "Plot!yaw": {
+      "title": "Yaw (deg)",
+      "showLegend": true,
+      "xAxisVal": "timestamp",
+      "isSynced": true,
+      "paths": [
+        {
+          "value": "/setpoint/attitude.z",
+          "enabled": true,
+          "timestampMethod": "receiveTime"
+        },
+        {
+          "value": "/sensors/attitude.z",
+          "enabled": true,
+          "timestampMethod": "receiveTime"
+        }
+      ]
+    }
+  },
+  "globalVariables": {},
+  "userNodes": {},
+  "playbackConfig": {
+    "speed": 1
+  },
+  "layout": {
+    "direction": "column",
+    "first": {
+      "direction": "row",
+      "first": "Plot!depth",
+      "second": "Plot!roll",
+      "splitPercentage": 50
+    },
+    "second": {
+      "direction": "row",
+      "first": "Plot!pitch",
+      "second": "Plot!yaw",
+      "splitPercentage": 50
+    },
+    "splitPercentage": 50
+  }
+}

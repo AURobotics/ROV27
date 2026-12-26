@@ -1,0 +1,14 @@
+/sensors/imu
+/sensors/attitude
+/sensors/depth
+/setpoint/depth
+/setpoint/attitude
+/cmd_vel
+/actuator_cmd
+/comms/mcu_heartbeat
+/comms/station_heartbeat
+/mission/state
+/mission/mode_cmd
+/safety/estop_cmd
+/safety/status
+/leak
