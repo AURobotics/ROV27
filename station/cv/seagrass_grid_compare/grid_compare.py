@@ -65,3 +65,8 @@ def compare(old_img, new_img, old_corners=None, new_corners=None):
         "old": old,
         "new": new,
     }
+
+def green_difference(old_img, new_img, old_corners=None, new_corners=None):
+    old = read_grid(old_img, old_corners)
+    new = read_grid(new_img, new_corners)
+    return int(new.sum()) - int(old.sum())
