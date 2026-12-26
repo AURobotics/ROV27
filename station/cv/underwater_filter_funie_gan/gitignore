@@ -1,0 +1,13 @@
+# model weights (download separately, see README)
+*.pth
+
+# Python
+__pycache__/
+*.pyc
+venv/
+
+# test data and outputs
+test/
+results/
+funie_out/
+*.mp4
